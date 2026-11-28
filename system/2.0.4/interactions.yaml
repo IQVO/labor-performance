@@ -1,0 +1,115 @@
+# labor-performance 2.0.4 (v2.0.4, 87879d7) - System Assets & Interaction Standard v0.4
+apiVersion: warehouse/interactions/v1
+application: application.yaml
+interactions:
+  - id: define-standard-publish-labor-standard-defined
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborIntegrationEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.events, type: com.warehouse.wes.labor-performance.standard.LaborStandardDefined }
+    business:
+      capability: labor.engineered-standards
+      process: labor-standard-definition
+      useCase: DefineStandard
+      triggers:
+        - { kind: api, via: rest, ref: defineStandard, actor: "human:labor-engineer" }
+      purpose: Announce that a task type got its first engineered labor standard, to let other contexts (warehouse-planning) keep a local copy of the engineered standards.
+      criticality: best-effort
+      onFailure: outbox-retry - the standard stays saved; the event is redelivered by the outbox relay
+  - id: define-standard-publish-labor-standard-revised
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborIntegrationEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.events, type: com.warehouse.wes.labor-performance.standard.LaborStandardRevised }
+    business:
+      capability: labor.engineered-standards
+      process: labor-standard-definition
+      useCase: DefineStandard
+      triggers:
+        - { kind: api, via: rest, ref: defineStandard, actor: "human:labor-engineer" }
+      purpose: Announce that the active labor standard of a task type was closed and replaced by a revision, to let other contexts (warehouse-planning) keep a local copy of the engineered standards.
+      criticality: best-effort
+      onFailure: outbox-retry - the revision stays saved; the event is redelivered by the outbox relay
+  - id: define-standard-publish-labor-standard-defined-analytics
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborAnalyticsEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.analytics, type: com.warehouse.wes.labor-performance.standard.LaborStandardDefined }
+    business:
+      capability: labor.engineered-standards
+      process: labor-standard-definition
+      useCase: DefineStandard
+      triggers:
+        - { kind: api, via: rest, ref: defineStandard, actor: "human:labor-engineer" }
+      purpose: Announce that a task type got its first engineered labor standard, to feed the labor-performance analytical projector.
+      criticality: best-effort
+      onFailure: outbox-retry - the standard stays saved; the event is redelivered by the outbox relay
+  - id: define-standard-publish-labor-standard-revised-analytics
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborAnalyticsEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.analytics, type: com.warehouse.wes.labor-performance.standard.LaborStandardRevised }
+    business:
+      capability: labor.engineered-standards
+      process: labor-standard-definition
+      useCase: DefineStandard
+      triggers:
+        - { kind: api, via: rest, ref: defineStandard, actor: "human:labor-engineer" }
+      purpose: Announce that the active labor standard of a task type was closed and replaced by a revision, to feed the labor-performance analytical projector.
+      criticality: best-effort
+      onFailure: outbox-retry - the revision stays saved; the event is redelivered by the outbox relay
+  - id: record-task-performance-publish-task-performance-recorded
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborIntegrationEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.events, type: com.warehouse.wes.labor-performance.performance.TaskPerformanceRecorded }
+    business:
+      capability: labor.performance-scoring
+      process: task-performance-scoring
+      useCase: RecordTaskPerformance
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.task.TaskCompleted, actor: system }
+      purpose: Announce one completed task scored against the standard in force at completion time, to let workforce-management keep an event-fed per-associate cache.
+      criticality: best-effort
+      onFailure: outbox-retry - the scored task stays saved; the event is redelivered by the outbox relay
+  - id: record-task-performance-publish-task-performance-recorded-analytics
+    technology: event.publish
+    operation:
+      asset: labor-performance/asyncapi
+      id: publishLaborAnalyticsEvents
+      effect: write
+      event: { channel: warehouse.labor-performance.analytics, type: com.warehouse.wes.labor-performance.performance.TaskPerformanceRecorded }
+    business:
+      capability: labor.performance-scoring
+      process: task-performance-scoring
+      useCase: RecordTaskPerformance
+      triggers:
+        - { kind: event, ref: com.warehouse.wes.fulfillment-execution.task.TaskCompleted, actor: system }
+      purpose: Announce one completed task scored against the standard in force at completion time, to feed the labor-performance analytical projector.
+      criticality: best-effort
+      onFailure: outbox-retry - the scored task stays saved; the event is redelivered by the outbox relay
+subscriptions:
+  - id: consume-fulfillment-execution-task-completed
+    operation:
+      asset: fulfillment-execution/asyncapi
+      id: consumeFulfillmentIntegrationEvents
+      consumerOperation: consumeTaskCompleted
+      event:
+        channel: warehouse.fulfillment.events
+        types:
+          - com.warehouse.wes.fulfillment-execution.task.TaskCompleted
+    business:
+      capability: labor.performance-scoring
+      process: task-performance-scoring
+      useCases: [RecordTaskPerformance]
+      purpose: Score each completed task against the labor standard in force at completion time and record the associate's performance and idle gap.
