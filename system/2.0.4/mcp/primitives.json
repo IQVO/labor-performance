@@ -1,0 +1,264 @@
+{
+  "apiVersion": "warehouse/mcp-primitives/v1",
+  "server": "com.warehouse.wes/labor-performance",
+  "tools": [
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return one associate's performance scorecard: task count, mean efficiency percent, a per-task-type breakdown, and a trend/coaching-flag signal computed over their most recent tasks. Use it to answer 'how is this associate doing' questions. The coaching flag is a visibility signal only, never an automated action -- surface it to a human, do not act on it autonomously.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "associateId": {
+            "type": "string",
+            "description": "the id of the associate whose scorecard to return"
+          }
+        },
+        "required": [
+          "associateId"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_associate_scorecard",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "associateId": {
+            "type": "string"
+          },
+          "taskCount": {
+            "type": "integer"
+          },
+          "meanEfficiencyPct": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "byTaskType": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "taskCount": {
+                  "type": "integer"
+                },
+                "meanEfficiencyPct": {
+                  "type": [
+                    "null",
+                    "number"
+                  ]
+                }
+              },
+              "required": [
+                "taskCount",
+                "meanEfficiencyPct"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "trend": {
+            "type": "string"
+          },
+          "coachingFlag": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "associateId",
+          "taskCount",
+          "meanEfficiencyPct",
+          "byTaskType",
+          "trend",
+          "coachingFlag"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return the currently-active engineered labor standard (expected seconds) for one task type. Use it to answer 'what is the target pace for this task type' questions, e.g. before judging whether an observed pace is fast or slow.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string",
+            "description": "the task type whose currently-active engineered labor standard to return: PICK, PACK, or SLAM"
+          }
+        },
+        "required": [
+          "taskType"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_labor_standard",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string"
+          },
+          "expectedSeconds": {
+            "type": "integer"
+          },
+          "travelComponentSeconds": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "taskType",
+          "expectedSeconds",
+          "effectiveFrom"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return the fleet-wide (all-associates) performance read model for one task type (PICK, PACK, or SLAM): task count, mean efficiency percent, and the real measured mean duration. Use it to answer 'how is this task type performing across the whole floor' questions, independent of any single associate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string",
+            "description": "the task type to report on: PICK, PACK, or SLAM"
+          }
+        },
+        "required": [
+          "taskType"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_task_type_performance",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string"
+          },
+          "taskCount": {
+            "type": "integer"
+          },
+          "meanEfficiencyPct": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "meanActualSeconds": {
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "taskType",
+          "taskCount",
+          "meanEfficiencyPct",
+          "meanActualSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return idleness/utilization for one task type over a trailing window: measured task time, measured idle time (recorded between-task waits that already ended), and a derived utilization percent. openGapSeconds is always 0 for a task type: the still-running open gap of someone idle right now is computed per associate only (GET /associates/{associateId}/utilization), so a task-type result can understate idleness by whatever gap is still open. Use it to answer 'how idle vs. busy has this task type been' questions -- e.g. distinguishing a genuinely understaffed task type from one with a stuck/lease-churn problem. utilizationPct is null when nothing was observed in the window; never treat null as 0%.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string",
+            "description": "the task type to report idleness/utilization for: PICK, PACK, or SLAM"
+          },
+          "windowSeconds": {
+            "type": "integer",
+            "description": "the trailing window, in seconds, to measure over; defaults to 3600 (1 hour) when omitted or non-positive"
+          }
+        },
+        "required": [
+          "taskType"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_task_type_utilization",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskType": {
+            "type": "string"
+          },
+          "associates": {
+            "type": "integer"
+          },
+          "windowSeconds": {
+            "type": "integer"
+          },
+          "taskSeconds": {
+            "type": "integer"
+          },
+          "idleSeconds": {
+            "type": "integer"
+          },
+          "openGapSeconds": {
+            "type": "integer"
+          },
+          "utilizationPct": {
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "taskType",
+          "associates",
+          "windowSeconds",
+          "taskSeconds",
+          "idleSeconds",
+          "openGapSeconds",
+          "utilizationPct"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resources": [],
+  "resourceTemplates": [
+    {
+      "description": "One associate's performance scorecard (task count, mean efficiency, per-task-type breakdown, trend, coaching flag), addressed by associate id, e.g. scorecard://labor/assoc-42.",
+      "mimeType": "application/json",
+      "name": "associate scorecard",
+      "uriTemplate": "scorecard://labor/{associateId}"
+    }
+  ],
+  "prompts": [
+    {
+      "description": "Standard operating procedure for reviewing an associate's labor performance (scorecard, trend, coaching flag) against the active standard and fleet-wide task-type performance, using the read tools.",
+      "name": "review_associate_performance"
+    }
+  ]
+}
