@@ -6,10 +6,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     groups:
-      # init/autobuild/analyze share one config file and must move together: CodeQL
-      # fails when steps in a workflow disagree on the action version.
+      # init/analyze/autobuild/upload-sarif must move in ONE commit: CodeQL refuses a config file
+      # written by another action version. Dependabot names each sub-action as its own dependency,
+      # so the pattern needs the wildcard.
       codeql-action:
-        patterns: ["github/codeql-action"]
+        applies-to: version-updates
+        patterns:
+          - "github/codeql-action/*"
 
   - package-ecosystem: gomod
     directory: /
