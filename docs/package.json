@@ -74,7 +74,13 @@
     "postcss-selector-parser": "^7.1.6",
     "katex": "^0.18.2",
     "joi": "^17.13.9",
-    "minimatch": "^11.0.1",
-    "follow-redirects": "^1.16.2"
+    "minimatch": "^11.0.8",
+    "follow-redirects": "^1.16.2",
+    "http-proxy-middleware": "^2.0.11",
+    "cross-spawn@7": "^7.1.0",
+    "terser@5": "^5.51.3",
+    "ws@7": "^7.5.14",
+    "ws@8": "^8.23.0",
+    "websocket-driver@0": "^0.8.1"
   }
 }
