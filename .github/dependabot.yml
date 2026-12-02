@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    groups:
+      # init/autobuild/analyze share one config file and must move together: CodeQL
+      # fails when steps in a workflow disagree on the action version.
+      codeql-action:
+        patterns: ["github/codeql-action"]
 
   - package-ecosystem: gomod
     directory: /
