@@ -207,7 +207,7 @@ func (w *mcpEvalWorld) structuredField(field string) (any, error) {
 	if w.h.lastCallResult == nil {
 		return nil, fmt.Errorf("no tool result recorded")
 	}
-	cursor := w.h.lastCallResult.StructuredContent
+	cursor := any(plainJSON(w.h.lastCallResult.StructuredContent.(map[string]any))) // numbers as float64 (go-sdk 1.9)
 	for _, seg := range strings.Split(field, ".") {
 		obj, ok := cursor.(map[string]any)
 		if !ok {
