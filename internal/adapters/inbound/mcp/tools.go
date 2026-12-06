@@ -139,24 +139,28 @@ func (d Deps) registerTools(server *mcp.Server) []string {
 		Name:        "get_associate_scorecard",
 		Description: "Return one associate's performance scorecard: task count, mean efficiency percent, a per-task-type breakdown, and a trend/coaching-flag signal computed over their most recent tasks. Use it to answer 'how is this associate doing' questions. The coaching flag is a visibility signal only, never an automated action -- surface it to a human, do not act on it autonomously.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        authorityMeta(authorityL1),
 	}, d.getAssociateScorecard))
 
 	names = append(names, addTool(server, &mcp.Tool{
 		Name:        "get_task_type_performance",
 		Description: "Return the fleet-wide (all-associates) performance read model for one task type (PICK, PACK, or SLAM): task count, mean efficiency percent, and the real measured mean duration. Use it to answer 'how is this task type performing across the whole floor' questions, independent of any single associate.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        authorityMeta(authorityL1),
 	}, d.getTaskTypePerformance))
 
 	names = append(names, addTool(server, &mcp.Tool{
 		Name:        "get_labor_standard",
 		Description: "Return the currently-active engineered labor standard (expected seconds) for one task type. Use it to answer 'what is the target pace for this task type' questions, e.g. before judging whether an observed pace is fast or slow.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        authorityMeta(authorityL1),
 	}, d.getLaborStandard))
 
 	names = append(names, addTool(server, &mcp.Tool{
 		Name:        "get_task_type_utilization",
 		Description: "Return idleness/utilization for one task type over a trailing window: measured task time, measured idle time (recorded between-task waits that already ended), and a derived utilization percent. openGapSeconds is always 0 for a task type: the still-running open gap of someone idle right now is computed per associate only (GET /associates/{associateId}/utilization), so a task-type result can understate idleness by whatever gap is still open. Use it to answer 'how idle vs. busy has this task type been' questions -- e.g. distinguishing a genuinely understaffed task type from one with a stuck/lease-churn problem. utilizationPct is null when nothing was observed in the window; never treat null as 0%.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        authorityMeta(authorityL1),
 	}, d.getTaskTypeUtilization))
 	return names
 }
