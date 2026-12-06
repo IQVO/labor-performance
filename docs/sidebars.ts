@@ -122,6 +122,7 @@ const sidebars: SidebarsConfig = {
         'adr/0037-adopt-fleet-rest-api-guideline',
         'adr/0038-labor-standards-on-the-integration-topic-and-site-scope',
         'adr/0039-idempotency-replay-classes',
+        'adr/0040-agent-authority-levels',
       ],
     },
   ],

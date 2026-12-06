@@ -387,10 +387,15 @@ Two curated, goal-shaped skills over the same read use cases; the request is a
 data part (or a text part holding the same JSON) `{"skill": "<id>",
 "arguments": {...}}`, with strict arguments (unknown names are rejected):
 
-| Skill | Arguments | Answers |
-| --- | --- | --- |
-| `associate_scorecard` | `associateId` | task count, mean efficiency, per-task-type breakdown, trend, coaching flag |
-| `task_type_status` | `taskType` (PICK/PACK/SLAM), optional `windowSeconds` | fleet-wide performance, the active standard (`null` if none) and utilization over the window |
+| Skill | Arguments | Answers | Authority |
+| --- | --- | --- | --- |
+| `associate_scorecard` | `associateId` | task count, mean efficiency, per-task-type breakdown, trend, coaching flag | `authority:L1` |
+| `task_type_status` | `taskType` (PICK/PACK/SLAM), optional `windowSeconds` | fleet-wide performance, the active standard (`null` if none) and utilization over the window | `authority:L1` |
+
+Each skill carries exactly one `authority:L<n>` tag on the Agent Card (both
+L1: they read facts and change nothing;
+[ADR 0040](docs/docs/adr/0040-agent-authority-levels.md)). The MCP tools declare
+the same level in `tools/list` `_meta` `com.warehouse/authority`.
 
 Domain rejections are answered in-band as RFC 7807-style `problem`s in the
 message envelope (404 unknown associate, 400 bad task type or argument, 500
