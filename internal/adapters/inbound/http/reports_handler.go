@@ -250,14 +250,14 @@ func NewReportsRouter(h *ReportsHandlers, logger *slog.Logger, serviceName strin
 	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
 	// traces free of health-check noise.
 	r.Use(otelchi.Middleware(serviceName, otelchi.WithChiRoutes(r),
-		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" })))
+		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != healthzPath })))
 	// Emits http.server.request.duration (seconds) per OTel HTTP semantic
 	// conventions — the same RED instrumentation the OLTP router carries.
 	requestDuration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(serviceName))
 	r.Use(func(next http.Handler) http.Handler {
 		instrumented := requestDuration(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/healthz" {
+			if req.URL.Path == healthzPath {
 				next.ServeHTTP(w, req)
 				return
 			}

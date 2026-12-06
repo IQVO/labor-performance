@@ -193,7 +193,7 @@ func newAdminServer(adminAddr, serviceName string) *http.Server {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	var handler http.Handler = mux
+	var handler http.Handler
 	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
 	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
 	// traces free of health-check noise.
