@@ -20,7 +20,10 @@ const (
 	authorityL1 = "L1"
 )
 
-// authorityMeta is the Meta a tool registers to declare its authority level.
-// The level is a declaration for callers and reviewers, not access control:
-// the surface stays unauthenticated like REST (ADR 0012).
-func authorityMeta(level string) mcp.Meta { return mcp.Meta{authorityMetaKey: level} }
+// authorityL1Meta is the Meta a read tool registers to declare L1. It takes
+// no level argument because L1 is the only level in use (unparam rejects a
+// parameter that always receives the same constant); a future L2/L3 tool
+// adds its own constant and helper. The level is a declaration for callers
+// and reviewers, not access control: the surface stays unauthenticated like
+// REST (ADR 0012).
+func authorityL1Meta() mcp.Meta { return mcp.Meta{authorityMetaKey: authorityL1} }

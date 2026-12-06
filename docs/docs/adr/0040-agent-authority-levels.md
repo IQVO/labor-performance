@@ -35,7 +35,7 @@ REST or MCP call to a sibling context, so there is no outbound route to classify
 
 ## Decision
 
-1. **MCP.** Every `mcp.Tool` registers `Meta: authorityMeta(<level>)`, i.e. `_meta["com.warehouse/authority"]` on
+1. **MCP.** Every `mcp.Tool` registers `Meta: authorityL1Meta()` (one helper per level in use), i.e. `_meta["com.warehouse/authority"]` on
    `tools/list` (`internal/adapters/inbound/mcp/authority.go`).
 2. **A2A.** Every Agent Card skill carries exactly one `authority:L<n>` tag beside its existing `read` tag.
 3. **Levels.**
