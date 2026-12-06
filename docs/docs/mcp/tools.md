@@ -25,12 +25,19 @@ from this branch. They match `testdata/tool_registry.golden`.
 
 ## Tools
 
-| Tool | Input fields | Annotations | Use case | Output |
-| --- | --- | --- | --- | --- |
-| `get_associate_scorecard` | `associateId` (string, **required**): the associate whose scorecard to return. An empty string returns the tool error `associateId is required`. | `readOnlyHint: true`, `idempotentHint: false` | `GetAssociateScorecard` | `{associateId, taskCount, meanEfficiencyPct, byTaskType: {<TYPE>: {taskCount, meanEfficiencyPct}}, trend, coachingFlag}` |
-| `get_task_type_performance` | `taskType` (string, **required**): `PICK`, `PACK` or `SLAM` | `readOnlyHint: true`, `idempotentHint: false` | `GetTaskTypePerformance` | `{taskType, taskCount, meanEfficiencyPct, meanActualSeconds}` |
-| `get_labor_standard` | `taskType` (string, **required**): `PICK`, `PACK` or `SLAM` | `readOnlyHint: true`, `idempotentHint: false` | `GetStandard` | `{taskType, expectedSeconds, travelComponentSeconds?, effectiveFrom, effectiveTo?}`. Always the task-type-only standard: handling-unit standards ([ADR 0035](../adr/0035-handling-unit-standards-and-team-lift.md)) are read over REST (`GET /standards/{taskType}?handlingUnit=`). |
-| `get_task_type_utilization` | `taskType` (string, **required**); `windowSeconds` (integer, optional; omitted or ≤ 0 means 3600) | `readOnlyHint: true`, `idempotentHint: false` | `GetUtilization.ForTaskType` | `{taskType, associates, windowSeconds, taskSeconds, idleSeconds, openGapSeconds, utilizationPct}` |
+| Tool | Input fields | Annotations | Authority | Use case | Output |
+| --- | --- | --- | --- | --- | --- |
+| `get_associate_scorecard` | `associateId` (string, **required**): the associate whose scorecard to return. An empty string returns the tool error `associateId is required`. | `readOnlyHint: true`, `idempotentHint: false` | L1 | `GetAssociateScorecard` | `{associateId, taskCount, meanEfficiencyPct, byTaskType: {<TYPE>: {taskCount, meanEfficiencyPct}}, trend, coachingFlag}` |
+| `get_task_type_performance` | `taskType` (string, **required**): `PICK`, `PACK` or `SLAM` | `readOnlyHint: true`, `idempotentHint: false` | L1 | `GetTaskTypePerformance` | `{taskType, taskCount, meanEfficiencyPct, meanActualSeconds}` |
+| `get_labor_standard` | `taskType` (string, **required**): `PICK`, `PACK` or `SLAM` | `readOnlyHint: true`, `idempotentHint: false` | L1 | `GetStandard` | `{taskType, expectedSeconds, travelComponentSeconds?, effectiveFrom, effectiveTo?}`. Always the task-type-only standard: handling-unit standards ([ADR 0035](../adr/0035-handling-unit-standards-and-team-lift.md)) are read over REST (`GET /standards/{taskType}?handlingUnit=`). |
+| `get_task_type_utilization` | `taskType` (string, **required**); `windowSeconds` (integer, optional; omitted or ≤ 0 means 3600) | `readOnlyHint: true`, `idempotentHint: false` | L1 | `GetUtilization.ForTaskType` | `{taskType, associates, windowSeconds, taskSeconds, idleSeconds, openGapSeconds, utilizationPct}` |
+
+Every tool declares its agent authority level in `tools/list` `_meta`
+under `com.warehouse/authority`
+([ADR 0040](../adr/0040-agent-authority-levels.md)): all four are **L1**
+(they read facts and change nothing). No tool is L2, L3 or L4.
+`TestEveryAgentToolDeclaresAuthority` and the `authority` column of
+`testdata/tool_registry.golden` pin the table above.
 
 Every input schema has `additionalProperties: false`, so unknown
 arguments are rejected (eval E2). Each call runs inside an OTel span

@@ -80,6 +80,13 @@ letting a model call it:
    decisions. (Within our own trusted servers they are authoritative.)
 4. Descriptions **MUST** state what the tool does and its side effects plainly —
    the description is read by the model and is part of the safety surface.
+5. Every tool **MUST** declare exactly one agent authority level in its
+   `_meta` under `com.warehouse/authority` (Agentic Standard v2 AS-1,
+   [ADR 0040](../adr/0040-agent-authority-levels.md)): L1 reads facts, L2
+   returns a recommendation and changes nothing, L3 changes state. A
+   read-only tool is L1 or L2; a write tool is L3. All four tools here are
+   L1. `TestEveryAgentToolDeclaresAuthority` and the `authority` column of
+   `testdata/tool_registry.golden` enforce it.
 
 ## 5. Resources — scoped context contracts
 

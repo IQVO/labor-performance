@@ -10,6 +10,8 @@ performance scoring for the `warehouse-systems` fleet (Go 1.26, module
 > (WMS/WES, CloudEvents 1.0, RFC 7807, hexagonal). Not a production system;
 > not affiliated with any retailer or WMS vendor.
 
+Agent authority: every MCP tool and A2A skill declares a level (`com.warehouse/authority` _meta / `authority:L<n>` skill tag; L1 read, L2 recommend, L3 write - ADR 0040).
+
 ## Non-negotiables (read before writing any code)
 
 1. **Pure Kafka consumer of `fulfillment-execution`, nothing else.** This
