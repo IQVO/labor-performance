@@ -97,6 +97,7 @@ Typos, broken links and formatting are of course fair game.
 | [0037](./0037-adopt-fleet-rest-api-guideline.md) | Adopt the fleet REST API guideline: noun routes, every POST/PATCH idempotent (global key, `409 idempotency-key-reused`, `Idempotency-Replayed`), no collection GET to paginate, Spectral `rest-guideline` ruleset | Accepted |
 | [0038](./0038-labor-standards-on-the-integration-topic-and-site-scope.md) | `LaborStandardDefined`/`LaborStandardRevised` also published on the integration topic (same payload) for warehouse-planning's local copy; optional `site_code` scope on a standard; scoring unchanged | Accepted |
 | [0039](./0039-idempotency-replay-classes.md) | Every problem type has an idempotency replay class (FINAL, OUTCOME, RETRYABLE) declared on its catalogue entry; a RETRYABLE refusal (`concurrent-modification`, `standard-conflict`, a `404` on a fact not known yet) is not stored and its key is released | Accepted |
+| [0040](./0040-agent-authority-levels.md) | Agent authority levels (AS-1): every MCP tool declares `_meta` `com.warehouse/authority` and every A2A skill an `authority:L<n>` tag; all four MCP tools and both A2A skills are L1 (read-only charter, the coaching flag is a fact, not a proposal); no L2, L3 or L4; pinned by the golden's `authority` column and a fitness test per adapter | Accepted |
 
 The Status column repeats each record's own `## Status` section. Four
 records whose bodies say plain **Accepted** have since been partly
