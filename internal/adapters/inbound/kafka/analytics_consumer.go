@@ -194,7 +194,7 @@ func (c *AnalyticsConsumer) Run(ctx context.Context) error {
 		}
 		return err
 	}
-	var reader messageReader = c.Reader
+	reader := c.Reader
 	if reader == nil {
 		reader = c.lazy.open()
 	}
