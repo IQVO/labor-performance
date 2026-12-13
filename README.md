@@ -726,7 +726,7 @@ this service's own REST API and is never part of `make check`.
 cd web && npm install && npm run dev     # http://localhost:5187
 ```
 
-**Deployed to the kind cluster**, it is built into a static bundle and served
+**Deployed to the k3s cluster**, it is built into a static bundle and served
 by its own `nginx-unprivileged` pod:
 
 ```bash

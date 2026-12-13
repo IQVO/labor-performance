@@ -22,7 +22,7 @@ description: Build, test and run labor-performance locally — on the Postgres a
 
 Postgres and Kafka are the only runtime ([ADR 0034](../adr/0034-postgres-and-kafka-are-the-only-runtime.md)):
 `docker compose up -d --wait postgres kafka` starts a Postgres 16 and a
-single-node Kafka (KRaft) on `localhost:9092`. The kind cluster's broker also
+single-node Kafka (KRaft) on `localhost:9092`. The k3s cluster's broker also
 publishes on `localhost:9092`, so stop one of the two (or use a unique consumer
 group against the shared broker).
 
