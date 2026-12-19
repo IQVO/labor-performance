@@ -1,7 +1,9 @@
 # .gremlins.yaml — mutation-testing configuration for labor-performance.
 #
 # gremlins (github.com/go-gremlins/gremlins, pinned to v0.6.0 in CI) reads this
-# file automatically from the Go module root, so the `mutation-fast` CI job, the
+# file automatically from the Go module root, so the `mutation-fast` CI job
+# (`make mutation-fast`: one run per package of the Makefile's
+# MUTATION_FAST_PKGS, every ./internal/domain package), the
 # scheduled exhaustive `mutation` CI job and the local `make mutation` /
 # `make mutation-full` targets all run with identical settings.
 #
