@@ -164,7 +164,7 @@ also not an application use case.
 
 - **Inputs:** a task type or an associate id, and a window. REST
   `?window=` takes a Go duration and MCP `windowSeconds` takes seconds.
-  Absent, unparsable or ≤ 0 means **1h**.
+  Absent, unparsable or ≤ 0 means **1h**. MCP and A2A `windowSeconds` above `MaxWindowSeconds` (9223372036, the most a `time.Duration` holds) is refused, never wrapped (`WindowFromSeconds`).
 - **`ForTaskType`:** sums `ActualSeconds` and recorded (closed) idle gaps
   for the task type since `now − window`, and counts distinct associates.
   `openGapSeconds` is always 0.

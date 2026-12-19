@@ -335,6 +335,8 @@ func TestWireArgumentValidation(t *testing.T) {
 		{"status: lower-case task type", skillTaskTypeStatus, map[string]any{"taskType": "pick"}, "unknown-task-type"},
 		{"status: misspelt window", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSecond": 60}, "invalid-argument"},
 		{"status: negative window", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSeconds": -1}, "invalid-argument"},
+		{"status: window that overflows a Duration", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSeconds": 9223372037}, "invalid-argument"},
+		{"status: window of MaxInt64 seconds", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSeconds": int64(9223372036854775807)}, "invalid-argument"},
 		{"status: fractional window", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSeconds": 1.5}, "invalid-argument"},
 		{"status: string window", skillTaskTypeStatus, map[string]any{"taskType": "PICK", "windowSeconds": "60"}, "invalid-argument"},
 	}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -187,6 +186,10 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 	if args.WindowSeconds < 0 {
 		return taskTypeState{}, problemInvalidArgument("windowSeconds must not be negative")
 	}
+	window, err := usecases.WindowFromSeconds(args.WindowSeconds)
+	if err != nil {
+		return taskTypeState{}, problemInvalidArgument(err.Error())
+	}
 	taskType, err := shared.NewTaskType(args.TaskType)
 	if err != nil {
 		return taskTypeState{}, problemFromUseCase(err)
@@ -200,7 +203,7 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 	if err != nil && !errors.Is(err, usecases.ErrStandardNotFound) {
 		return taskTypeState{}, problemFromUseCase(err)
 	}
-	util, err := d.GetUtilization.ForTaskType(ctx, taskType, time.Duration(args.WindowSeconds)*time.Second)
+	util, err := d.GetUtilization.ForTaskType(ctx, taskType, window)
 	if err != nil {
 		return taskTypeState{}, problemFromUseCase(err)
 	}

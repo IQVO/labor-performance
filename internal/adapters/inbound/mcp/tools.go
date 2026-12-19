@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel"
@@ -107,7 +106,7 @@ type taskTypeUtilizationInput struct {
 	TaskType string `json:"taskType" jsonschema:"the task type to report idleness/utilization for: PICK, PACK, or SLAM"`
 	// WindowSeconds is optional; a non-positive value applies
 	// GetUtilization's default window (1 hour).
-	WindowSeconds int64 `json:"windowSeconds,omitempty" jsonschema:"the trailing window, in seconds, to measure over; defaults to 3600 (1 hour) when omitted or non-positive"`
+	WindowSeconds int64 `json:"windowSeconds,omitempty" jsonschema:"the trailing window, in seconds, to measure over; defaults to 3600 (1 hour) when omitted or non-positive; at most 9223372036"`
 }
 
 func (d Deps) getTaskTypeUtilization(ctx context.Context, in taskTypeUtilizationInput) (utilizationDTO, error) {
@@ -115,7 +114,11 @@ func (d Deps) getTaskTypeUtilization(ctx context.Context, in taskTypeUtilization
 	if err != nil {
 		return utilizationDTO{}, err
 	}
-	result, err := d.GetUtilization.ForTaskType(ctx, taskType, time.Duration(in.WindowSeconds)*time.Second)
+	window, err := usecases.WindowFromSeconds(in.WindowSeconds)
+	if err != nil {
+		return utilizationDTO{}, err
+	}
+	result, err := d.GetUtilization.ForTaskType(ctx, taskType, window)
 	if err != nil {
 		return utilizationDTO{}, err
 	}
