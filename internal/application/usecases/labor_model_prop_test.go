@@ -11,6 +11,7 @@ import (
 
 	"pgregory.net/rapid"
 
+	"github.com/claudioed/labor-performance/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/memory"
 	"github.com/claudioed/labor-performance/internal/application/ports"
 	"github.com/claudioed/labor-performance/internal/application/usecases"
@@ -24,12 +25,15 @@ type propClock struct{ at time.Time }
 
 func (c *propClock) Now() time.Time { return c.at }
 
-// propPublisher keeps every published event, in order.
-type propPublisher struct{ events []shared.DomainEvent }
+// propPublisher keeps every published event, in order, and tees it through the real CloudEvents encoders.
+type propPublisher struct {
+	events []shared.DomainEvent
+	wire   *propWireTap
+}
 
-func (p *propPublisher) Publish(_ context.Context, evs ...shared.DomainEvent) error {
+func (p *propPublisher) Publish(ctx context.Context, evs ...shared.DomainEvent) error {
 	p.events = append(p.events, evs...)
-	return nil
+	return p.wire.tee(ctx, evs)
 }
 
 // propStd is the model's record of one standard of the append-only history.
@@ -90,13 +94,16 @@ type propHarness struct {
 	seen    []string
 	seq     int
 	pinned  *shared.AssociateId // set while a burst records for one associate
+	cov     *propCoverage
+	ceIDs   map[string]bool
+	revised bool // the last accepted definition closed a prior of its scope
 }
 
-func newPropHarness() *propHarness {
+func newPropHarness(cov *propCoverage) *propHarness {
 	clock := &propClock{at: time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)}
-	standards, perfs, pub := memory.NewStandardRepo(), memory.NewPerformanceRepo(), &propPublisher{}
+	standards, perfs, pub := memory.NewStandardRepo(), memory.NewPerformanceRepo(), &propPublisher{wire: newPropWireTap()}
 	return &propHarness{
-		clock: clock, standards: standards, perfs: perfs, pub: pub,
+		clock: clock, standards: standards, perfs: perfs, pub: pub, cov: cov, ceIDs: map[string]bool{},
 		define: &usecases.DefineStandard{Standards: standards, Events: pub, Clock: clock},
 		record: &usecases.RecordTaskPerformance{
 			Performances: perfs, Standards: standards, Processed: memory.NewProcessedEventRepo(), Events: pub, Clock: clock,
@@ -151,39 +158,45 @@ func (h *propHarness) drawSpec(t *rapid.T) usecases.DefineStandardSpec {
 	return spec
 }
 
-// wantDefineError names the error the documented invariants demand, in the order they are checked, or nil.
-func wantDefineError(spec usecases.DefineStandardSpec) error {
+// wantDefineError names the refusal the documented invariants demand, in the order they are checked, or nil.
+func wantDefineError(spec usecases.DefineStandardSpec) (label string, err error) {
 	switch {
 	case spec.TeamLift != nil && spec.TeamLift.ThresholdG <= 0:
-		return standard.ErrNonPositiveTeamLiftThreshold
+		return "lift-threshold", standard.ErrNonPositiveTeamLiftThreshold
 	case spec.TeamLift != nil && spec.TeamLift.ExpectedSeconds <= 0:
-		return standard.ErrNonPositiveTeamLiftExpectedSeconds
+		return "lift-seconds", standard.ErrNonPositiveTeamLiftExpectedSeconds
 	case spec.ExpectedSeconds <= 0:
-		return standard.ErrNonPositiveExpectedSeconds
+		return "expected", standard.ErrNonPositiveExpectedSeconds
 	case spec.TravelComponentSeconds != nil && *spec.TravelComponentSeconds < 0:
-		return standard.ErrNegativeTravelComponentSeconds
+		return "travel-negative", standard.ErrNegativeTravelComponentSeconds
 	case spec.TravelComponentSeconds != nil && *spec.TravelComponentSeconds > spec.ExpectedSeconds:
-		return standard.ErrTravelComponentExceedsExpectedSeconds
+		return "travel-exceeds", standard.ErrTravelComponentExceedsExpectedSeconds
 	case spec.TeamLift != nil && spec.HandlingUnit != shared.Case:
-		return standard.ErrTeamLiftRequiresCaseUnit
+		return "lift-not-case", standard.ErrTeamLiftRequiresCaseUnit
 	}
-	return nil
+	return "", nil
 }
 
 func (h *propHarness) defineStandard(t *rapid.T) {
 	spec := h.drawSpec(t)
-	before := len(h.pub.events)
+	before, wireBefore := len(h.pub.events), len(h.pub.wire.msgs)
 	got, err := h.define.ExecuteSpec(h.ctx(), spec)
-	if want := wantDefineError(spec); want != nil {
+	if label, want := wantDefineError(spec); want != nil {
+		h.cov.hit("define:refused:" + label)
 		if !errors.Is(err, want) || got != nil || len(h.pub.events) != before {
 			t.Fatalf("define %+v: (%v, %v) with %d new events, want %v and nothing published", spec, got, err, len(h.pub.events)-before, want)
 		}
+		h.noWire(t, wireBefore, "a refused definition")
 		return
 	}
 	if err != nil {
 		t.Fatalf("define %+v: %v", spec, err)
 	}
 	h.acceptDefinition(t, spec, got, before)
+	h.checkWire(t, wireBefore, propWireWant{
+		typ:     map[bool]string{false: cloudevents.TypeLaborStandardDefined, true: cloudevents.TypeLaborStandardRevised}[h.revised],
+		subject: string(got.ID()), integrationKey: string(spec.TaskType), anaKey: string(spec.TaskType), at: h.clock.at,
+	})
 }
 
 func (h *propHarness) acceptDefinition(t *rapid.T, spec usecases.DefineStandardSpec, got *standard.LaborStandard, before int) {
@@ -202,9 +215,13 @@ func (h *propHarness) acceptDefinition(t *rapid.T, spec usecases.DefineStandardS
 		got.EffectiveTo() != nil || (got.TeamLift() != nil) != next.hasLift {
 		t.Fatalf("define %+v returned %+v", spec, got)
 	}
+	h.revised = prior != nil
 	if prior != nil {
 		end := h.clock.at
 		prior.to = &end
+		h.cov.hit("define:revised")
+	} else {
+		h.cov.hit("define:defined")
 	}
 	h.history = append(h.history, next)
 	h.open[scope] = next
@@ -285,10 +302,10 @@ func (h *propHarness) drawTask(t *rapid.T) (usecases.RecordTaskPerformanceReques
 	return req, redelivery
 }
 
-// scoreAt resolves the standard a completion must be scored against, from the model alone.
-func (h *propHarness) scoreAt(req usecases.RecordTaskPerformanceRequest) (seconds int64, teamLift bool) {
+// scoreAt resolves the standard a completion must be scored against, from the model alone, and which one it was.
+func (h *propHarness) scoreAt(req usecases.RecordTaskPerformanceRequest) (seconds int64, teamLift bool, source string) {
 	if req.TaskType == "" {
-		return 0, false
+		return 0, false, ""
 	}
 	find := func(unit shared.HandlingUnit) *propStd {
 		for _, s := range h.history {
@@ -301,21 +318,25 @@ func (h *propHarness) scoreAt(req usecases.RecordTaskPerformanceRequest) (second
 	if req.HandlingUnit != "" {
 		if s := find(req.HandlingUnit); s != nil {
 			if s.hasLift && req.WeightG != nil && *req.WeightG > s.liftThresh {
-				return s.liftSeconds, true
+				return s.liftSeconds, true, "unit-standard"
 			}
-			return s.expected, false
+			return s.expected, false, "unit-standard"
 		}
 	}
 	if s := find(""); s != nil {
-		return s.expected, false
+		if req.HandlingUnit != "" {
+			return s.expected, false, "unit-fallback"
+		}
+		return s.expected, false, ""
 	}
-	return 0, false
+	return 0, false, ""
 }
 
-// idleBefore is the gap from the associate's latest recorded completion to this task's claim, capped, or nil.
-func (h *propHarness) idleBefore(req usecases.RecordTaskPerformanceRequest) *int64 {
+// idleBefore is the gap from the associate's latest recorded completion to this task's claim, capped, or nil, and
+// what kind of gap it was.
+func (h *propHarness) idleBefore(req usecases.RecordTaskPerformanceRequest) (*int64, string) {
 	if req.AssociateId == "" {
-		return nil
+		return nil, ""
 	}
 	var prev *time.Time
 	for _, r := range h.rows {
@@ -325,64 +346,96 @@ func (h *propHarness) idleBefore(req usecases.RecordTaskPerformanceRequest) *int
 		}
 	}
 	if prev == nil {
-		return nil
+		return nil, ""
 	}
 	claimed := req.CompletedAt.Add(-time.Duration(req.ActualSeconds) * time.Second)
 	if !claimed.After(*prev) {
-		return nil
+		return nil, "idle:out-of-order"
 	}
-	gap := min(int64(claimed.Sub(*prev)/time.Second), propIdleCap)
-	return &gap
+	gap := int64(claimed.Sub(*prev) / time.Second)
+	if gap > propIdleCap {
+		gap = propIdleCap
+		return &gap, "idle:capped"
+	}
+	return &gap, "idle:measured"
 }
 
 func (h *propHarness) recordTask(t *rapid.T) {
 	req, redelivery := h.drawTask(t)
-	before := len(h.pub.events)
+	before, wireBefore := len(h.pub.events), len(h.pub.wire.msgs)
 	got, err := h.record.Execute(h.ctx(), req)
 	switch {
 	case req.TaskId == "":
+		h.cov.hit("record:no-task")
 		if !errors.Is(err, performance.ErrEmptyTaskId) || got != nil || len(h.pub.events) != before {
 			t.Fatalf("record without a task id: (%v, %v), %d new events", got, err, len(h.pub.events)-before)
 		}
+		h.noWire(t, wireBefore, "a completion without a task id")
 	case redelivery:
+		h.cov.hit("record:redelivery")
 		if err != nil || got != nil || len(h.pub.events) != before {
 			t.Fatalf("redelivered event %q: (%v, %v), %d new events, want a silent no-op", req.KafkaEventId, got, err, len(h.pub.events)-before)
 		}
+		h.noWire(t, wireBefore, "a redelivered event id")
 	default:
 		if err != nil {
 			t.Fatalf("record %+v: %v", req, err)
 		}
-		h.acceptRecord(t, req, got, before)
+		h.acceptRecord(t, req, got, before, wireBefore)
 	}
 }
 
-func (h *propHarness) acceptRecord(t *rapid.T, req usecases.RecordTaskPerformanceRequest, got *performance.TaskPerformance, before int) {
-	std, lift := h.scoreAt(req)
+func (h *propHarness) acceptRecord(t *rapid.T, req usecases.RecordTaskPerformanceRequest, got *performance.TaskPerformance, before, wireBefore int) {
+	std, lift, source := h.scoreAt(req)
 	var wantEff *float64
 	if req.ActualSeconds > 0 && std > 0 {
 		v := 100 * float64(std) / float64(req.ActualSeconds)
 		wantEff = &v
 	}
+	h.hitRecord(wantEff != nil, lift, source)
 	if got == nil || got.StandardSecondsAtCompletion() != std || got.TeamLift() != lift || got.HandlingUnit() != req.HandlingUnit ||
 		!nearFloat(got.EfficiencyPct(), wantEff) || got.TaskType() != req.TaskType || got.AssociateId() != req.AssociateId {
 		t.Fatalf("record %+v: got %+v, want standard %ds teamLift %v efficiency %v", req, got, std, lift, wantEff)
 	}
-	h.checkRecordedEvent(t, req, before, wantEff, lift)
+	idle := h.checkRecordedEvent(t, req, before, wantEff, lift)
+	subject := string(req.AssociateId)
+	if subject == "" {
+		subject = req.TaskId // a CloudEvents subject is never empty: an unattributed task is its own subject
+	}
+	h.checkWire(t, wireBefore, propWireWant{
+		typ: cloudevents.TypeTaskPerformanceRecorded, subject: subject, integrationKey: string(req.AssociateId),
+		anaKey: string(req.TaskType), at: h.clock.at,
+		nullable: map[string]bool{"efficiency_pct": wantEff == nil, "idle_seconds_before": idle == nil},
+	})
 	h.rows = append(h.rows, propRow{assoc: req.AssociateId, taskType: req.TaskType, completed: req.CompletedAt, eff: wantEff})
 	h.seen = append(h.seen, req.KafkaEventId)
 }
 
-func (h *propHarness) checkRecordedEvent(t *rapid.T, req usecases.RecordTaskPerformanceRequest, before int, wantEff *float64, lift bool) {
+func (h *propHarness) hitRecord(scored, lift bool, source string) {
+	h.cov.hit(map[bool]string{true: "record:scored", false: "record:unscored"}[scored])
+	if lift {
+		h.cov.hit("record:team-lift")
+	}
+	if source != "" {
+		h.cov.hit("record:" + source)
+	}
+}
+
+func (h *propHarness) checkRecordedEvent(t *rapid.T, req usecases.RecordTaskPerformanceRequest, before int, wantEff *float64, lift bool) *int64 {
 	if len(h.pub.events) != before+1 {
 		t.Fatalf("record %+v published %d events, want one", req, len(h.pub.events)-before)
 	}
-	idle := h.idleBefore(req)
+	idle, kind := h.idleBefore(req)
+	if kind != "" {
+		h.cov.hit(kind)
+	}
 	ev, ok := h.pub.events[before].(shared.TaskPerformanceRecorded)
 	if !ok || ev.TaskId != req.TaskId || ev.AssociateId != req.AssociateId || ev.ActualSeconds != req.ActualSeconds ||
 		!ev.CompletedAt.Equal(req.CompletedAt) || !nearFloat(ev.EfficiencyPct, wantEff) || !samePtr(ev.IdleSecondsBefore, idle) ||
 		ev.TeamLift != lift || ev.HandlingUnit != req.HandlingUnit {
 		t.Fatalf("record %+v published %+v, want idle %v efficiency %v", req, h.pub.events[before], idle, wantEff)
 	}
+	return idle
 }
 
 func nearFloat(a, b *float64) bool {
@@ -505,6 +558,10 @@ func (h *propHarness) checkScorecard(t *rapid.T, assoc shared.AssociateId) {
 	}
 	checkTypeSplit(t, assoc, sc.ByTaskType, mine)
 	trend, flag := propSignals(mine, mean)
+	h.cov.hit("trend:" + string(trend))
+	if flag {
+		h.cov.hit("coaching:raised")
+	}
 	if sc.Trend != trend || sc.CoachingFlag != flag {
 		t.Fatalf("scorecard of %q: trend %s flag %v, want %s %v", assoc, sc.Trend, sc.CoachingFlag, trend, flag)
 	}
@@ -562,14 +619,18 @@ func propSignals(rows []propRow, baseline *float64) (performance.TrendDirection,
 		m := sum / float64(len(scored))
 		recentMean = &m
 	}
-	return performance.ClassifyTrend(recentMean, baseline, len(scored)), performance.DetectCoachingFlag(scored)
+	return propTrend(recentMean, baseline, len(scored)), propCoaching(scored)
 }
 
 // TestLaborStandardsAndScoringFollowTheModelProp runs random sequences of definitions, revisions, completions (fresh and
-// redelivered) and clock movements against the use cases and compares them with the model after every step.
-func TestLaborStandardsAndScoringFollowTheModelProp(t *testing.T) {
+// redelivered) and clock movements against the use cases and compares them with the model after every step,
+// including the CloudEvents each accepted fact puts on the integration and analytics topics (none for a refused or
+// redelivered command).
+func TestLaborStandardsAndScoringFollowTheModelProp(t *testing.T) { runLaborModel(t, nil) }
+
+func runLaborModel(t *testing.T, cov *propCoverage) {
 	rapid.Check(t, func(t *rapid.T) {
-		h := newPropHarness()
+		h := newPropHarness(cov)
 		t.Repeat(map[string]func(*rapid.T){
 			"tick":   h.tick,
 			"define": h.defineStandard,
