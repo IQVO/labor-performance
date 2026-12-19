@@ -534,7 +534,7 @@ make check-all   # check + coverage (gate: 90% on domain + application + analyti
 | `test` | `go test ./... -race` |
 | `coverage` | coverage profile + the 90% gate |
 | `bdd` / `arch-test` | godog acceptance tests / arch-go fitness tests |
-| `mutation-fast` / `mutation` | gremlins on `./internal/domain/performance` / `./internal/domain` |
+| `mutation-fast` / `mutation` | gremlins once per `MUTATION_FAST_PKGS` package (idleness, performance, shared, standard) / `./internal/domain` |
 | `vuln` / `api-lint` | govulncheck / Spectral on all three specs |
 | `integration-kafka-testcontainers` | Build-tagged consumer test against a Testcontainers Kafka broker (needs Docker only) |
 | `contract` | Schemathesis contract tests over `apis/openapi.yaml` (`scripts/contract-test.sh`) |
@@ -549,7 +549,7 @@ go test ./internal/architecture/... -v               # arch-fitness (arch-go)
 go test -tags=integration ./... -race -count=1       # Postgres + Kafka integration (testcontainers)
 go test -tags=integration ./internal/adapters/outbound/postgres/ -run Outbox -race -count=1
                                                      # outbox: testcontainers Postgres, needs Docker only
-gremlins unleash ./internal/domain                    # mutation testing (see .gremlins.yaml)
+make mutation-fast                                   # mutation testing, one gremlins run per package (see .gremlins.yaml)
 ct lint --charts charts/labor-performance \
   --validate-maintainers=false --check-version-increment=false
 spectral lint apis/openapi.yaml --ruleset .spectral.yaml --fail-severity=warn
@@ -573,7 +573,7 @@ CI (`.github/workflows/ci.yml`) runs the full fleet-standard matrix:
 (MCP evals E1–E3, ADR 0030), **`integration`** (testcontainers boots its own
 Postgres/Kafka; a fitness test fails CI if a Postgres integration test
 reintroduces a `DATABASE_URL` skip gate), **`mutation-fast`** (blocking,
-`./internal/domain/performance`) and **`mutation`** (exhaustive,
+one gremlins run per `MUTATION_FAST_PKGS` package) and **`mutation`** (exhaustive,
 scheduled/manual, `./internal/domain`), **`api-lint`** (Spectral against
 `apis/openapi.yaml`, `apis/openapi-reports.yaml` and `apis/asyncapi.yaml`),
 **`vuln`** (govulncheck), **`arch-test`** (arch-go fitness tests),
