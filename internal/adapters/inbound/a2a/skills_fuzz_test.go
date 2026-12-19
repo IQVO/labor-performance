@@ -70,7 +70,7 @@ func FuzzSkillRequestText(f *testing.F) {
 
 // FuzzTaskTypeStatusArgs: arguments that decode strictly either answer or are refused with a 400/404, never a 500.
 // A windowSeconds that fits a time.Duration is echoed back as the utilization window (0 means the 1h default), a
-// negative one is always refused; task time is never negative and nullable figures stay null rather than 0 when
+// negative one or one that does not fit (it used to wrap around and fall back to the 1h default) is always refused; task time is never negative and nullable figures stay null rather than 0 when
 // nothing was measured.
 func FuzzTaskTypeStatusArgs(f *testing.F) {
 	f.Add(`{"taskType":"PICK"}`)
@@ -79,6 +79,7 @@ func FuzzTaskTypeStatusArgs(f *testing.F) {
 	f.Add(`{"taskType":"PICK","windowSeconds":-1}`)
 	f.Add(`{"taskType":"PICK","windowSeconds":9223372036}`)
 	f.Add(`{"taskType":"PICK","windowSeconds":9223372037}`)
+	f.Add(`{"taskType":"PICK","windowSeconds":9223372036854775807}`)
 	f.Add(`{"taskType":"PICK","extra":1}`)
 	f.Fuzz(func(t *testing.T, raw string) {
 		h := seededHarness(t)
@@ -90,8 +91,8 @@ func FuzzTaskTypeStatusArgs(f *testing.F) {
 			return
 		}
 		var args taskTypeStatusArgs
-		if err := decodeStrict([]byte(raw), &args); err != nil || args.WindowSeconds < 0 {
-			t.Fatalf("arguments %q were answered although they do not decode strictly or ask for a negative window (%v)", raw, err)
+		if err := decodeStrict([]byte(raw), &args); err != nil || args.WindowSeconds < 0 || args.WindowSeconds > maxWindowSeconds {
+			t.Fatalf("arguments %q were answered although they do not decode strictly or ask for a negative or an overflowing window (%v)", raw, err)
 		}
 		checkStatusFigures(t, raw, args, got)
 	})
@@ -99,14 +100,12 @@ func FuzzTaskTypeStatusArgs(f *testing.F) {
 
 func checkStatusFigures(t *testing.T, raw string, args taskTypeStatusArgs, got taskTypeState) {
 	t.Helper()
-	if args.WindowSeconds <= maxWindowSeconds {
-		want := args.WindowSeconds
-		if want == 0 {
-			want = 3600
-		}
-		if got.Utilization.WindowSeconds != want {
-			t.Fatalf("arguments %q: window %ds, want %ds", raw, got.Utilization.WindowSeconds, want)
-		}
+	want := args.WindowSeconds
+	if want == 0 {
+		want = 3600
+	}
+	if got.Utilization.WindowSeconds != want {
+		t.Fatalf("arguments %q: window %ds, want %ds", raw, got.Utilization.WindowSeconds, want)
 	}
 	if got.Utilization.TaskSeconds < 0 || got.Utilization.IdleSeconds < 0 || got.Utilization.OpenGapSeconds < 0 {
 		t.Fatalf("arguments %q: negative utilization seconds %+v", raw, got.Utilization)

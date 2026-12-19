@@ -2,6 +2,8 @@ package usecases
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/claudioed/labor-performance/internal/application/ports"
@@ -13,6 +15,32 @@ import (
 // defaultUtilizationWindow is the window GetUtilization applies when the
 // caller does not supply one (REST/MCP both default `?window=` to 1h).
 const defaultUtilizationWindow = time.Hour
+
+// MaxWindowSeconds is the largest window, in seconds, a caller can ask for:
+// math.MaxInt64 / 1e9, the most a time.Duration (int64 nanoseconds) holds. A
+// larger count used to wrap around in the seconds-to-Duration conversion and
+// silently fall back to the 1h default.
+const MaxWindowSeconds = math.MaxInt64 / int64(time.Second)
+
+// ErrWindowTooLarge is returned by WindowFromSeconds for a window above
+// MaxWindowSeconds.
+var ErrWindowTooLarge = fmt.Errorf("windowSeconds must not exceed %d", MaxWindowSeconds)
+
+// WindowFromSeconds converts a caller's windowSeconds (the A2A and MCP
+// argument) into the window GetUtilization takes. A count above
+// MaxWindowSeconds is refused with ErrWindowTooLarge BEFORE it is multiplied
+// by time.Second (the product would overflow). A non-positive count yields 0,
+// which GetUtilization reads as "apply the 1h default" (the documented MCP
+// behaviour; the A2A skill refuses a negative one itself).
+func WindowFromSeconds(seconds int64) (time.Duration, error) {
+	if seconds > MaxWindowSeconds {
+		return 0, ErrWindowTooLarge
+	}
+	if seconds < 0 {
+		return 0, nil
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
 
 // UtilizationResult is the read model returned by GetUtilization: task
 // time vs. idle time for a subject (either a TaskType, fleet-wide, or one

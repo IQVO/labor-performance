@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -32,17 +33,27 @@ func FuzzToolArgsTaskType(f *testing.F) {
 	f.Add("PICK", int64(0))
 	f.Add("PICK", int64(-1))
 	f.Add("SLAM", int64(maxWindowSeconds))
+	f.Add("PICK", int64(maxWindowSeconds+1))
+	f.Add("PICK", int64(math.MaxInt64))
+	f.Add("PICK", int64(math.MinInt64))
 	f.Fuzz(func(t *testing.T, taskType string, window int64) {
 		h := seededFuzzHarness(t)
 		perf, perr := h.deps.getTaskTypePerformance(h.ctx(), taskTypePerformanceInput{TaskType: taskType})
 		std, serr := h.deps.getLaborStandard(h.ctx(), laborStandardInput{TaskType: taskType})
 		util, uerr := h.deps.getTaskTypeUtilization(h.ctx(), taskTypeUtilizationInput{TaskType: taskType, WindowSeconds: window})
 
+		if window > maxWindowSeconds && uerr == nil {
+			// A window that does not fit a time.Duration used to wrap around and silently fall back to the 1h default.
+			t.Fatalf("window %ds was accepted: %+v", window, util)
+		}
 		if known := taskType == "PICK" || taskType == "PACK" || taskType == "SLAM"; !known {
 			if perr == nil || serr == nil || uerr == nil {
 				t.Fatalf("task type %q accepted: %v %v %v", taskType, perr, serr, uerr)
 			}
 			return
+		}
+		if window > maxWindowSeconds {
+			return // refused above, whatever the task type
 		}
 		if perr != nil || uerr != nil || (serr != nil && taskType == "PICK") {
 			t.Fatalf("task type %q refused: %v %v %v", taskType, perr, uerr, serr)
@@ -67,8 +78,11 @@ func checkToolUtilization(t *testing.T, taskType string, window int64, util util
 	if util.TaskSeconds < 0 || util.IdleSeconds < 0 || util.OpenGapSeconds != 0 {
 		t.Fatalf("%s: task-type utilization %+v (open gap is always 0 for a task type)", taskType, util)
 	}
-	if window >= 0 && window <= maxWindowSeconds {
+	if window <= maxWindowSeconds {
 		want := window
+		if want < 0 {
+			want = 0 // a non-positive window means the default
+		}
 		if want == 0 {
 			want = 3600
 		}
