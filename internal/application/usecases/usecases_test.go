@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"testing"
 	"time"
 
@@ -1655,5 +1656,34 @@ func TestRecordTaskPerformance_IdleGap_ZeroLengthGapSkipped(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("count = %d, want 0 (a zero-length gap must be skipped, not recorded)", count)
+	}
+}
+
+// A windowSeconds above what a time.Duration holds is refused before the
+// seconds-to-nanoseconds multiplication wraps it around (it used to land on a
+// negative or smaller window and silently fall back to the 1h default).
+func TestWindowFromSeconds_RefusesAnOverflowingWindow(t *testing.T) {
+	if usecases.MaxWindowSeconds != 9223372036 {
+		t.Fatalf("MaxWindowSeconds = %d, want 9223372036 (MaxInt64 / 1e9)", usecases.MaxWindowSeconds)
+	}
+	for _, seconds := range []int64{usecases.MaxWindowSeconds + 1, 9_300_000_000, math.MaxInt64} {
+		if d, err := usecases.WindowFromSeconds(seconds); !errors.Is(err, usecases.ErrWindowTooLarge) || d != 0 {
+			t.Errorf("%d seconds: got %v, %v; want ErrWindowTooLarge", seconds, d, err)
+		}
+	}
+	for seconds, want := range map[int64]time.Duration{
+		usecases.MaxWindowSeconds: time.Duration(usecases.MaxWindowSeconds) * time.Second,
+		7200:                      2 * time.Hour,
+		1:                         time.Second,
+		0:                         0, // the 1h default
+		-1:                        0, // non-positive: the 1h default
+		math.MinInt64:             0,
+	} {
+		if d, err := usecases.WindowFromSeconds(seconds); err != nil || d != want {
+			t.Errorf("%d seconds: got %v, %v; want %v", seconds, d, err, want)
+		}
+	}
+	if d := time.Duration(usecases.MaxWindowSeconds) * time.Second; d <= 0 {
+		t.Fatalf("the largest accepted window wrapped to %v", d)
 	}
 }

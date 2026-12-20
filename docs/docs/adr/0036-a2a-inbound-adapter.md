@@ -84,8 +84,9 @@ Two choices in the composition:
   `null` (and so is `meanEfficiencyPct`, because nothing can be scored) instead
   of failing the whole read with the `404` the standalone standard lookup gives.
 - **`windowSeconds` is validated, not silently defaulted.** Omitted or `0`
-  applies the 1 h default (as MCP does); a negative or non-integer value is a
-  `400` rather than a quiet fallback.
+  applies the 1 h default (as MCP does); a negative or non-integer value, or one
+  above 9223372036 seconds (the most a `time.Duration` holds; MCP refuses it
+  too), is a `400` rather than a quiet fallback.
 
 Nullable figures stay `null`, never `0` (`meanEfficiencyPct`,
 `meanActualSeconds`, `utilizationPct`), the same "never fabricate a number"
