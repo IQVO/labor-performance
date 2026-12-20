@@ -99,15 +99,15 @@ an accepted survivor disappear from the report.
 ## Diagnosing a `mutation-fast`/`mutation` CI failure: diff against develop, don't chase every LIVED line
 
 ```bash
-gremlins unleash ./internal/domain/performance          # on your branch (mirrors make mutation-fast)
-git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/performance   # baseline
+gremlins unleash ./internal/domain/<pkg>    # on your branch: the MUTATION_FAST_PKGS package make mutation-fast failed on
+git stash && git checkout origin/develop -- . && gremlins unleash ./internal/domain/<pkg>   # baseline
 ```
 
 Only entries NEW on your branch are your regression. `make mutation`
 (the slower, exhaustive `./internal/domain` run with `--workers 1
 --timeout-coefficient 30`) is what the scheduled CI `mutation` job runs;
-`make mutation-fast` (just `./internal/domain/performance`) is the fast
-blocking subset on every PR — check which one a red CI run actually was
+`make mutation-fast` (one run per package of `MUTATION_FAST_PKGS`:
+idleness, performance, shared, standard) is the blocking job on every PR — check which one a red CI run actually was
 before assuming your local `mutation-fast` pass means the exhaustive job
 will also pass.
 
