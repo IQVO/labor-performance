@@ -116,7 +116,7 @@ func TestConsumer_ShutdownMidHandle_IsCleanAndDeadLettersNothing(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- consumer.Run(consumeCtx) }()
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	eventID := fmt.Sprintf("evt-shutdown-%d", time.Now().UnixNano())
 	if err := writer.WriteMessages(ctx, kafkago.Message{

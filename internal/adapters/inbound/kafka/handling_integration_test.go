@@ -91,7 +91,7 @@ func TestConsumer_ScoresHandlingUnitCompletionsAgainstTheirOwnStandard(t *testin
 	defer stop()
 	go func() { _ = consumer.Run(runCtx) }()
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer writer.Close()
 	send := func(id string, extra map[string]any) {
 		t.Helper()

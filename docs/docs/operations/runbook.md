@@ -58,7 +58,7 @@ Source: `charts/labor-performance/templates/*.yaml`, `cmd/*/main.go`.
 every Service selects exactly one component. `ingress.enabled` and
 `gatewayApi.enabled` (an `HTTPRoute`, [ADR 0028](../adr/0028-gateway-api-httproute.md))
 are both `false` by default, and both route only to the api Service. In
-the fleet's kind cluster, Kong exposes the API on `:8000` under
+the fleet's k3s cluster, Kong exposes the API on `:8000` under
 `/api/labor-performance`, and the Nginx web gateway serves the remote at
 `/mfes/labor-performance/`. That routing lives in `warehouse-infra`, not
 in this chart.
@@ -144,7 +144,7 @@ event in **structured** content mode, with Kafka header
 (`internal/adapters/kafka/cloudevents`,
 [ADR 0021](../adr/0021-cloudevents-mandatory-event-envelope.md)). The
 fleet runs a single broker. From a host machine it is reachable at
-`localhost:9092` through the kind cluster's external access.
+`localhost:9092` through the k3s cluster's external access.
 
 | Topic | Direction | Binary | Consumer group / key | CloudEvents `type`s | Notes |
 | --- | --- | --- | --- | --- | --- |

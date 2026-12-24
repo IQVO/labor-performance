@@ -83,7 +83,7 @@ func TestProjectorBootsMigratesProjectsAndStopsCleanly(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: cloudevents.TopicLaborPerformanceAnalytics, Balancer: &kafkago.Hash{}}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: cloudevents.TopicLaborPerformanceAnalytics, Balancer: &kafkago.Hash{}}
 	t.Cleanup(func() { _ = writer.Close() })
 	for _, m := range msgs {
 		if err := writer.WriteMessages(ctx, kafkago.Message{Key: m.Key, Value: m.Value, Headers: m.Headers}); err != nil {

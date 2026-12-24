@@ -80,7 +80,7 @@ func TestConsumer_ProjectsRealBrokerMessages(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- consumer.Run(consumeCtx) }()
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer writer.Close()
 	if err := writer.WriteMessages(testCtx, kafkago.Message{
 		Key: []byte(eventID),
@@ -161,7 +161,7 @@ func TestConsumer_RedeliveredCloudEventFiresOnce(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- consumer.Run(consumeCtx) }()
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer writer.Close()
 
 	ceValue := mustTaskCompletedCloudEvent(t, eventID, map[string]any{

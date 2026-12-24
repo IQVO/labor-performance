@@ -106,6 +106,7 @@ func TestServer_ToolsListAndCall(t *testing.T) {
 		t.Fatalf("tool returned error: %+v", res.Content)
 	}
 	sc, ok := res.StructuredContent.(map[string]any)
+	sc = plainJSON(sc) // numbers as float64 (go-sdk 1.9)
 	if !ok {
 		t.Fatalf("no structured content: %+v", res.StructuredContent)
 	}
@@ -143,6 +144,7 @@ func TestServer_GetTaskTypePerformanceOverTheWire(t *testing.T) {
 		t.Fatalf("get_task_type_performance returned error: %+v", res.Content)
 	}
 	p, ok := res.StructuredContent.(map[string]any)
+	p = plainJSON(p) // numbers as float64 (go-sdk 1.9)
 	if !ok || p["taskCount"].(float64) != 1 {
 		t.Fatalf("expected taskCount=1, got %+v", res.StructuredContent)
 	}

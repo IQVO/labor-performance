@@ -10,14 +10,14 @@ description: "ADR 0035 — a LaborStandard can be declared for (taskType, handli
 
 ## Status
 
-**Proposed** (2026-10-24). Additive: a completion that carries no handling unit
+**Accepted** (2026-10-24). Additive: a completion that carries no handling unit
 is scored exactly as before. Contract P11-5 of the mastercase / GTIN adoption
 (`.hermes/plans/mastercase-briefs/contracts.md`, sections 0, 3, 7 and 11 of the
 warehouse-systems workspace). Builds on [ADR 0004](./0004-standard-frozen-at-completion-time-not-recomputed.md)
 (the standard is frozen as of the completion instant), [ADR 0015](./0015-optional-travel-component-on-labor-standard.md)
 (declarative, caller-supplied standard parameters), [ADR 0021](./0021-cloudevents-mandatory-event-envelope.md)
 and [ADR 0022](./0022-optimistic-concurrency-one-open-standard.md) (one open
-standard, which this ADR widens).
+standard, which this ADR widens). Implemented on `develop` (status updated 2026-12-18 from Proposed; see commit 9efd3c0).
 
 ## Context
 

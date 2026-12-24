@@ -26,6 +26,14 @@ COVERAGE_OUT       := coverage.out
 COVERAGE_PKGS      := ./internal/domain/...,./internal/application/...,./internal/analytics/...
 COVERAGE_THRESHOLD := 90
 
+# The per-PR mutation loop (`mutation-fast`), the single list the CI job runs
+# through `make mutation-fast`. Every domain package is mutated on every PR:
+# the LaborStandard aggregate (standard, measured by its model-based test)
+# plus the immutable-fact and policy packages (performance, idleness, shared).
+# See PBT.md "Model-based coverage" and MUTATION.md. Thresholds, workers and
+# the timeout coefficient come from .gremlins.yaml.
+MUTATION_FAST_PKGS := ./internal/domain/idleness ./internal/domain/performance ./internal/domain/shared ./internal/domain/standard
+
 .DEFAULT_GOAL := help
 
 .PHONY: help build vet fmt fmt-check lint test coverage integration-kafka-testcontainers bdd contract chart-test arch-test mutation-fast mutation vuln api-lint check check-all
@@ -48,9 +56,11 @@ help:
 	@echo "                     'schemathesis==4.28.0')"
 	@echo "  chart-test        Helm chart render + Service selector tests (helm + PyYAML)"
 	@echo "  arch-test         Architecture fitness tests (internal/architecture/)"
-	@echo "  mutation-fast     Fast blocking mutation subset (internal/domain/performance)"
+	@echo "  mutation-fast     Blocking per-PR mutation loop, one gremlins run per package in MUTATION_FAST_PKGS"
 	@echo "  mutation          Exhaustive mutation run over the whole domain layer (slow)"
 	@echo "  vuln              Known CVEs in the dependency graph and the Go stdlib"
+	@echo "  prop           property tests (rapid) at 1000 checks per property"
+	@echo "  fuzz-smoke     every Fuzz* target for $(FUZZTIME) each (CI prop-fuzz job; not in check)"
 	@echo "  api-lint          Spectral lint on openapi.yaml, openapi-reports.yaml, asyncapi.yaml"
 	@echo ""
 	@echo "  check             FAST bundle: fmt-check vet build lint test"
@@ -135,7 +145,10 @@ mutation-fast:
 		echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)"; \
 		exit 1; \
 	fi
-	gremlins unleash ./internal/domain/performance
+	@set -e; for pkg in $(MUTATION_FAST_PKGS); do \
+		echo "gremlins unleash $$pkg"; \
+		gremlins unleash "$$pkg" || exit 1; \
+	done
 
 mutation:
 	@if ! command -v gremlins >/dev/null 2>&1; then \
@@ -150,7 +163,7 @@ vuln:
 	@if ! command -v govulncheck >/dev/null 2>&1; then \
 		echo "govulncheck is not installed."; \
 		echo "install it with:"; \
-		echo "  go install golang.org/x/vuln/cmd/govulncheck@latest"; \
+		echo "  go install golang.org/x/vuln/cmd/govulncheck@v1.10.0"; \
 		exit 1; \
 	fi
 	govulncheck ./...
@@ -167,6 +180,17 @@ api-lint:
 	spectral lint apis/asyncapi.yaml --ruleset .spectral.asyncapi.yaml --fail-severity=warn
 
 # The fast self-correction loop: run this after every change, before committing.
+# --- property-based and fuzz tests (harness-template v4, fleet rule property-and-fuzz-testing) ---------
+# Property tests use pgregory.net/rapid (`rapid.Check`, `rapid.T.Repeat`); fuzz tests are native Go `Fuzz*`.
+# Both already run under `make test` (rapid at its default 100 checks, fuzz targets on their committed seed
+# corpus), so these two targets only turn the volume up.
+FUZZTIME ?= 10s
+prop: ## property tests at 1000 checks per property (only the packages that import rapid)
+	GO=$(GO) ./scripts/prop.sh 1000
+
+fuzz-smoke: ## every Fuzz* target for $(FUZZTIME) each (the CI prop-fuzz job and the nightly run this)
+	GO=$(GO) ./scripts/fuzz-smoke.sh $(FUZZTIME)
+
 check: fmt-check vet build lint test
 
 # The fuller gate a human runs before pushing.

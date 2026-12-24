@@ -78,7 +78,7 @@ func TestConsumer_PoisonMessage_AutoCreatesMissingDeadLetterTopic(t *testing.T) 
 	poisonID := fmt.Sprintf("evt-autocreate-poison-%d", time.Now().UnixNano())
 	healthyAssociateID := fmt.Sprintf("assoc-autocreate-healthy-%d", time.Now().UnixNano())
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx,
 		// Not a CloudEvent at all: deterministic poison, dead-lettered once.

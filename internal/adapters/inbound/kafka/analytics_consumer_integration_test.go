@@ -132,7 +132,7 @@ func TestAnalyticsConsumer_FailedApplyIsRetriedNotLost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal cloudevent: %v", err)
 	}
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer writer.Close()
 	if err := writer.WriteMessages(testCtx, kafkago.Message{
 		Key: []byte(eventID), Value: body, Headers: []kafkago.Header{cloudevents.ContentTypeHeader()},

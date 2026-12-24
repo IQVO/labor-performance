@@ -1,0 +1,34 @@
+# labor-performance 2.0.4 (v2.0.4, 87879d7) - System Assets & Interaction Standard v0.4
+apiVersion: warehouse/application/v1
+application:
+  id: labor-performance
+  name: Labor Performance
+  kind: bounded-context
+  version: 2.0.4
+  description: Labor Performance — Supporting bounded context (engineered labor standards, actual-vs-standard
+    performance scoring)
+  repository: https://github.com/IQVO/labor-performance
+  owners:
+  - claudioed
+  lifecycle: production
+subdomain:
+  id: wes
+  name: WES
+  summary: 'Warehouse Execution System: planning, releasing and executing work on the floor.'
+boundedContext:
+  id: labor-performance
+  name: Labor Performance
+  classification: Supporting
+  tier: WES, downstream observer
+  purpose: Engineered labor standards and actual-versus-standard performance scoring. Observes task completion
+    from fulfillment-execution; it never drives work.
+  publishes:
+  - warehouse.labor-performance.analytics
+  - warehouse.labor-performance.events
+tags:
+- task
+- standard
+- performance
+- utilization
+assets: system-assets.yaml
+interactions: interactions.yaml

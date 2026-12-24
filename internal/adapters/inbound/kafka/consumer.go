@@ -104,7 +104,11 @@ type taskCompletedData struct {
 // Consumer consumes warehouse.fulfillment.events, feeding TaskCompleted
 // into the existing RecordTaskPerformance use case.
 type Consumer struct {
+	// reader, when set, is used as-is; nil means Run builds the real
+	// reader after the topic wait (ADR 0041).
 	reader                *kafkago.Reader
+	lazy                  lazyReader // builds the real reader after the wait
+	wait                  topicWait  // ADR 0041: no group join before the topic exists
 	recordTaskPerformance *usecases.RecordTaskPerformance
 	logger                *slog.Logger
 	// dlqWriter publishes a poison message (ADR-0017 §DLQ) to
@@ -127,14 +131,16 @@ func NewConsumer(brokers []string, groupID string, recordTaskPerformance *usecas
 // groupID. It supports isolated integration topics while NewConsumer retains
 // the production fulfillment-events topic. The dead-letter topic is always
 // derived as topic+dlqTopicSuffix, so an isolated test topic gets its own
-// isolated DLQ topic for free.
+// isolated DLQ topic for free. Nothing dials Kafka and no group joins here:
+// the reader is built by Run once the topic exists (ADR 0041).
 func NewConsumerForTopic(brokers []string, groupID, topic string, recordTaskPerformance *usecases.RecordTaskPerformance, logger *slog.Logger) *Consumer {
 	return &Consumer{
-		reader: kafkago.NewReader(kafkago.ReaderConfig{
+		lazy: lazyReader{cfg: kafkago.ReaderConfig{
 			Brokers: brokers,
 			GroupID: groupID,
 			Topic:   topic,
-		}),
+		}},
+		wait:                  newTopicWait(brokers, topic, logger),
 		recordTaskPerformance: recordTaskPerformance,
 		logger:                logger,
 		dlqWriter: &kafkago.Writer{
@@ -165,20 +171,44 @@ func NewConsumerForTopic(brokers []string, groupID, topic string, recordTaskPerf
 	}
 }
 
-// Close releases the underlying Kafka reader and, if configured, the DLQ
-// writer.
+// activeReader returns the reader in use: the injected one, else the one Run
+// built (nil before Run).
+func (c *Consumer) activeReader() *kafkago.Reader {
+	if c.reader != nil {
+		return c.reader
+	}
+	return c.lazy.get()
+}
+
+// Close releases the underlying Kafka reader (the injected one, or the one
+// Run built; none before Run is a no-op) and, if configured, the DLQ writer.
 func (c *Consumer) Close() error {
-	readerErr := c.reader.Close()
+	var readerErr error
+	if r := c.activeReader(); r != nil {
+		readerErr = r.Close()
+	}
 	if c.dlqWriter == nil {
 		return readerErr
 	}
 	return errors.Join(readerErr, c.dlqWriter.Close())
 }
 
-// Run consumes the topic until ctx is cancelled.
+// Run first waits for the topic to exist (ADR 0041) and only then builds the
+// reader and joins the group; a cancellation during the wait is a clean stop.
+// It then consumes the topic until ctx is cancelled.
 func (c *Consumer) Run(ctx context.Context) error {
+	if err := c.wait.await(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while waiting for the topic: a clean stop
+		}
+		return err
+	}
+	reader := c.reader
+	if reader == nil {
+		reader = c.lazy.open()
+	}
 	for {
-		msg, err := c.reader.FetchMessage(ctx)
+		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -219,7 +249,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 // only the cancellation of ctx caused (pod shutdown mid-handle) is NOT
 // poison: ctx.Err() is returned without dead-lettering or committing.
 func (c *Consumer) handleMessage(ctx context.Context, msg kafkago.Message) error {
-	topic := c.reader.Config().Topic
+	topic := c.activeReader().Config().Topic
 
 	msgCtx, span := otelkafka.StartConsumeSpan(otelkafka.Extract(ctx, &msg), topic,
 		semconv.MessagingKafkaOffset(int(msg.Offset)),
@@ -296,7 +326,7 @@ func (c *Consumer) dlqPublish(ctx context.Context, msg kafkago.Message, cause er
 	}
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
-		kafkago.Header{Key: "x-dlq-source-topic", Value: []byte(c.reader.Config().Topic)},
+		kafkago.Header{Key: "x-dlq-source-topic", Value: []byte(c.activeReader().Config().Topic)},
 		kafkago.Header{Key: "x-dlq-error", Value: []byte(cause.Error())},
 		kafkago.Header{Key: "x-dlq-failed-at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
@@ -310,7 +340,7 @@ func (c *Consumer) dlqPublish(ctx context.Context, msg kafkago.Message, cause er
 // commit acknowledges msg so it is never redelivered. Only a commit
 // failure itself aborts the consume loop.
 func (c *Consumer) commit(ctx context.Context, msg kafkago.Message) error {
-	return c.reader.CommitMessages(ctx, msg)
+	return c.activeReader().CommitMessages(ctx, msg)
 }
 
 // handleFulfillmentEvent filters on the full CloudEvents type
@@ -361,7 +391,7 @@ func recordSpanError(span trace.Span, err error) {
 // output, as the tests rely on.
 func (c *Consumer) log(ctx context.Context, msg string, args ...any) {
 	if c.logger != nil {
-		c.logger.WarnContext(ctx, msg, args...)
+		c.logger.WarnContext(ctx, msg, sanitizeArgs(args)...)
 	}
 }
 

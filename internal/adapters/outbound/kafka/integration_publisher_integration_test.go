@@ -59,6 +59,7 @@ func TestIntegrationPublisher_PublishesTaskPerformanceRecordedToRealBroker(t *te
 
 	publisher := &outboundkafka.IntegrationPublisher{
 		Writer: &kafkago.Writer{
+			RequiredAcks:           kafkago.RequireOne,
 			Addr:                   kafkago.TCP(brokers...),
 			Topic:                  topic,
 			Balancer:               &kafkago.Hash{},
@@ -243,6 +244,7 @@ func TestIntegrationPublisher_KeysMessagesForSameAssociateOntoTheSamePartition(t
 
 	publisher := &outboundkafka.IntegrationPublisher{
 		Writer: &kafkago.Writer{
+			RequiredAcks:           kafkago.RequireOne,
 			Addr:                   kafkago.TCP(brokers...),
 			Topic:                  topic,
 			Balancer:               &kafkago.Hash{},

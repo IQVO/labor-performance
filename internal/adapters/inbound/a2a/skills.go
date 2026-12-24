@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -150,7 +150,7 @@ func decodeStrict(raw []byte, dst any) error {
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
-	if dec.More() {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected data after the JSON document")
 	}
 	return nil
@@ -186,6 +186,10 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 	if args.WindowSeconds < 0 {
 		return taskTypeState{}, problemInvalidArgument("windowSeconds must not be negative")
 	}
+	window, err := usecases.WindowFromSeconds(args.WindowSeconds)
+	if err != nil {
+		return taskTypeState{}, problemInvalidArgument(err.Error())
+	}
 	taskType, err := shared.NewTaskType(args.TaskType)
 	if err != nil {
 		return taskTypeState{}, problemFromUseCase(err)
@@ -199,7 +203,7 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 	if err != nil && !errors.Is(err, usecases.ErrStandardNotFound) {
 		return taskTypeState{}, problemFromUseCase(err)
 	}
-	util, err := d.GetUtilization.ForTaskType(ctx, taskType, time.Duration(args.WindowSeconds)*time.Second)
+	util, err := d.GetUtilization.ForTaskType(ctx, taskType, window)
 	if err != nil {
 		return taskTypeState{}, problemFromUseCase(err)
 	}
@@ -223,7 +227,7 @@ func problemFromUseCase(err error) *problem {
 	case errors.Is(err, shared.ErrUnknownTaskType):
 		return &problem{Type: problemTypeBase + "/unknown-task-type", Title: "Task type must be PICK, PACK, or SLAM", Detail: err.Error(), Status: 400}
 	default:
-		slog.Error("a2a skill failed", "error", err)
+		slog.Error("a2a skill failed", "error", logReplacer.Replace(err.Error()))
 		return &problem{Type: problemTypeBase + "/internal-error", Title: "Unexpected failure executing the skill", Detail: "the skill failed; see server logs (trace id in the response metadata)", Status: 500}
 	}
 }

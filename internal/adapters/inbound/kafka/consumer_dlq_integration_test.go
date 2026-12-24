@@ -117,7 +117,7 @@ func TestConsumer_PoisonMessage_GoesToDeadLetterTopicWithoutBlockingPartition(t 
 	})
 	defer func() { _ = dlqReader.Close() }()
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx, kafkago.Message{
 		Key:     []byte(poisonEventID),
@@ -251,7 +251,7 @@ func TestConsumer_LegacyFlatEnvelope_IsDeadLetteredNotParsed(t *testing.T) {
 	healthyAssociateID := fmt.Sprintf("assoc-legacy-healthy-%d", time.Now().UnixNano())
 	legacyID := fmt.Sprintf("evt-legacy-%d", time.Now().UnixNano())
 
-	writer := &kafkago.Writer{Addr: kafkago.TCP(brokers...), Topic: topic}
+	writer := &kafkago.Writer{RequiredAcks: kafkago.RequireOne, Addr: kafkago.TCP(brokers...), Topic: topic}
 	defer func() { _ = writer.Close() }()
 	if err := writer.WriteMessages(ctx,
 		kafkago.Message{Key: []byte(legacyID), Value: legacyFlatTaskCompleted(t, legacyID, map[string]any{

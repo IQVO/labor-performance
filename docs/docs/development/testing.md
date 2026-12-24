@@ -210,13 +210,25 @@ A separate feature file,
   thresholds `efficacy: 99` and `mutant-coverage: 99`. gremlins fails when
   the measured value is at or below the threshold, so effectively 100% is
   required.
-- `make mutation-fast` runs `gremlins unleash ./internal/domain/performance`.
-  CI job `mutation-fast` runs on every push and PR and blocks merges.
+- `make mutation-fast` runs `gremlins unleash` once per package of the Makefile's
+  `MUTATION_FAST_PKGS`, which is every domain package: `idleness`, `performance`,
+  `shared`, `standard`. CI job `mutation-fast` runs it on every push and PR and
+  blocks merges. `MUTATION.md` has the per-package numbers.
 - `make mutation` runs `gremlins unleash ./internal/domain --workers 1 --timeout-coefficient 30`.
   CI job `mutation` runs only on the weekly schedule (Monday 06:00 UTC)
   or by `workflow_dispatch`. A scheduled failure opens or refreshes a
   `harness:red` issue through `scripts/harness/red_issue.py`.
 - gremlins v0.6.0 is pinned in the Makefile and CI.
+
+## Model-based tests
+
+`PBT.md` (section "Model-based coverage") classifies every domain package and lists its property tests, following
+the fleet rule `.claude/rules/fleet/property-and-fuzz-testing.md`. The model-based rapid tests
+(`TestLaborStandardModelProp`, `TestLaborStandardsAndScoringFollowTheModelProp`,
+`TestMemoryStoreProjectionMatchesAModelProp`) each run random command sequences against an independent model and
+check the results and invariants (the first two with a `...Coverage` twin that fails when an action never ran); they are part of
+what `mutation-fast` measures. `make prop` runs every property test at 1000 checks per property (only the packages
+that import rapid).
 
 ## Architecture fitness tests
 

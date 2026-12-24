@@ -97,6 +97,8 @@ const (
 // service's own analytics topic. They share no state and run in separate
 // processes (cmd/labor and cmd/labor-projector).
 type AnalyticsConsumer struct {
+	// Reader, when set, is used as-is (unit tests inject one); nil means Run
+	// builds the real reader, after the topic wait (ADR 0041).
 	Reader     messageReader
 	Projection report.ProjectionStore
 	Processed  ProcessedEvents
@@ -111,6 +113,9 @@ type AnalyticsConsumer struct {
 	// values use the defaults (tests shrink them).
 	retryInitial time.Duration
 	retryMax     time.Duration
+
+	lazy lazyReader // builds the real reader after the wait
+	wait topicWait  // ADR 0041: no group join before the topic exists
 }
 
 // NewAnalyticsConsumer constructs an AnalyticsConsumer reading the
@@ -121,13 +126,14 @@ func NewAnalyticsConsumer(brokers []string, projection report.ProjectionStore, p
 
 // NewAnalyticsConsumerForTopic is NewAnalyticsConsumer with an explicit
 // consumer group and topic, so integration tests can run against an
-// isolated topic.
+// isolated topic. Nothing dials Kafka and no group joins here: the reader is
+// built by Run once the topic exists (ADR 0041).
 func NewAnalyticsConsumerForTopic(brokers []string, groupID, topic string, projection report.ProjectionStore, processed ProcessedEvents, uow UnitOfWork, logger *slog.Logger) *AnalyticsConsumer {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &AnalyticsConsumer{
-		Reader: kafkago.NewReader(kafkago.ReaderConfig{
+		lazy: lazyReader{cfg: kafkago.ReaderConfig{
 			Brokers: brokers,
 			Topic:   topic,
 			GroupID: groupID,
@@ -141,7 +147,8 @@ func NewAnalyticsConsumerForTopic(brokers []string, groupID, topic string, proje
 			// offsets those take precedence, so this only affects the
 			// first join.
 			StartOffset: kafkago.FirstOffset,
-		}),
+		}},
+		wait:       newTopicWait(brokers, topic, logger),
 		Projection: projection,
 		Processed:  processed,
 		UnitOfWork: uow,
@@ -149,12 +156,30 @@ func NewAnalyticsConsumerForTopic(brokers []string, groupID, topic string, proje
 	}
 }
 
-// Close releases the underlying Kafka reader.
-func (c *AnalyticsConsumer) Close() error {
-	return c.Reader.Close()
+// reader returns the reader in use: the injected one, else the one Run built
+// (nil before Run).
+func (c *AnalyticsConsumer) reader() messageReader {
+	if c.Reader != nil {
+		return c.Reader
+	}
+	if r := c.lazy.get(); r != nil {
+		return r
+	}
+	return nil
 }
 
-// Run fetches and handles messages until ctx is cancelled or the reader
+// Close releases the underlying Kafka reader (the injected one, or the one
+// Run built; none before Run is a no-op).
+func (c *AnalyticsConsumer) Close() error {
+	if r := c.reader(); r != nil {
+		return r.Close()
+	}
+	return nil
+}
+
+// Run first waits for the topic to exist (ADR 0041) and only then builds the
+// reader and joins the group; a cancellation during the wait is a clean stop.
+// It fetches and handles messages until ctx is cancelled or the reader
 // returns a fatal error. The offset is committed ONLY after the handler
 // returns nil (at-least-once): a handler error means a transient
 // infrastructure failure (the handler returns nil for deterministic bad
@@ -163,8 +188,18 @@ func (c *AnalyticsConsumer) Close() error {
 // uncommitted offset is redelivered and the idempotency claim makes the
 // replay a no-op.
 func (c *AnalyticsConsumer) Run(ctx context.Context) error {
+	if err := c.wait.await(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while waiting for the topic: a clean stop
+		}
+		return err
+	}
+	reader := c.Reader
+	if reader == nil {
+		reader = c.lazy.open()
+	}
 	for {
-		msg, err := c.Reader.FetchMessage(ctx)
+		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return nil
@@ -176,7 +211,7 @@ func (c *AnalyticsConsumer) Run(ctx context.Context) error {
 			// offset uncommitted so the message is redelivered.
 			return nil
 		}
-		if err := c.Reader.CommitMessages(ctx, msg); err != nil {
+		if err := reader.CommitMessages(ctx, msg); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -206,7 +241,7 @@ func (c *AnalyticsConsumer) handleWithRetry(ctx context.Context, msg kafkago.Mes
 			return ctx.Err()
 		}
 		c.logger().ErrorContext(ctx, "analytics message handling failed; retrying",
-			"topic", msg.Topic, "offset", msg.Offset, "attempt", attempt, "retry_in", delay, "error", err)
+			"topic", msg.Topic, "offset", msg.Offset, "attempt", attempt, "retry_in", delay, "error", sanitizeErr(err))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -259,7 +294,7 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 	evt, err := cloudevents.Decode(raw)
 	if err != nil {
 		c.logger().WarnContext(ctx, "skipping invalid cloudevent on analytics topic",
-			"topic", cloudevents.TopicLaborPerformanceAnalytics, "error", err)
+			"topic", cloudevents.TopicLaborPerformanceAnalytics, "error", sanitizeErr(err))
 		return nil
 	}
 
@@ -279,7 +314,7 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 	var data analyticsData
 	if err := evt.DataAs(&data); err != nil {
 		c.logger().WarnContext(ctx, "skipping analytics event with undecodable data",
-			"topic", cloudevents.TopicLaborPerformanceAnalytics, "id", evt.ID(), "type", evt.Type(), "error", err)
+			"topic", cloudevents.TopicLaborPerformanceAnalytics, "id", sanitizeLog(evt.ID()), "type", sanitizeLog(evt.Type()), "error", sanitizeErr(err))
 		return nil
 	}
 
