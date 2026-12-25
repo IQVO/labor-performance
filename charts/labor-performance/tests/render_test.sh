@@ -210,4 +210,18 @@ done
 helm template "$release" "$chart_dir" "${infra[@]}" --show-only templates/a2a-deployment.yaml >/dev/null || fail "infra values: a2a"
 helm template "$release" "$chart_dir" "${infra[@]}" --show-only templates/a2a-route.yaml | grep -q "replacePrefixMatch: /$" || fail "infra values: the a2a route must rewrite to /"
 
+# --- observability standard v2 -----------------------------------------------
+# Every Go component gets the OTLP endpoint, its own service name, the version
+# and the environment. The frontend is static nginx and has no telemetry.
+obs_args=("${analytics_args[@]}" --set environment=obs-test --set image.tag=9.9.9)
+for component in deployment:labor-performance mcp-deployment:labor-performance-mcp a2a-deployment:labor-performance-a2a \
+  projector-deployment:labor-performance-projector reports-deployment:labor-performance-reports; do
+  template="${component%%:*}.yaml"
+  rendered="$(render "${obs_args[@]}" --show-only "templates/$template")"
+  [[ "$(env_value "$rendered" OTEL_EXPORTER_OTLP_ENDPOINT || true)" == "otel-collector.observability.svc.cluster.local:4317" ]] || fail "$template: OTEL_EXPORTER_OTLP_ENDPOINT missing"
+  [[ "$(env_value "$rendered" OTEL_SERVICE_NAME || true)" == "${component##*:}" ]] || fail "$template: OTEL_SERVICE_NAME is not ${component##*:}"
+  [[ "$(env_value "$rendered" SERVICE_VERSION || true)" == "9.9.9" ]] || fail "$template: SERVICE_VERSION missing"
+  [[ "$(env_value "$rendered" ENVIRONMENT || true)" == "obs-test" ]] || fail "$template: ENVIRONMENT (deployment.environment.name) missing"
+done
+
 echo "labor-performance chart render assertions passed"

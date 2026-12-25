@@ -124,6 +124,7 @@ const sidebars: SidebarsConfig = {
         'adr/0039-idempotency-replay-classes',
         'adr/0040-agent-authority-levels',
         'adr/0041-consumers-wait-for-their-topic-before-joining',
+        'adr/0042-fleet-observability-standard-v2',
       ],
     },
   ],

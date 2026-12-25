@@ -22,10 +22,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riandyrn/otelchi"
-	otelchimetric "github.com/riandyrn/otelchi/metric"
 
+	"github.com/claudioed/labor-performance/internal/adapters/httpobs"
 	inboundkafka "github.com/claudioed/labor-performance/internal/adapters/inbound/kafka"
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/analyticsstore"
@@ -179,35 +179,17 @@ func openAnalyticsPool(ctx context.Context, logger *slog.Logger, analyticsURL, m
 
 // newAdminServer builds the projector's admin listener: a health endpoint
 // and nothing else — the projector serves no reports (that is the reader's
-// job) and exposes no other surface. The mux is wrapped in the same HTTP
-// RED instrumentation every other HTTP surface of this service carries
-// (ADR-0008 Tier 1 item 2): otelchi starts a span per request and
-// otelchimetric records http.server.request.duration — every request
-// but the /healthz probe (see the wrap below). ServeMux patterns
-// are already static, so otelchi's default span naming is accurate here
-// and no chi router is needed just for route lookup.
+// job) and exposes no other surface. It carries the same observability chain
+// as every other HTTP surface of this service; /healthz is excluded from it.
 func newAdminServer(adminAddr, serviceName string) *http.Server {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+	r := chi.NewRouter()
+	httpobs.UseObservability(r, r, serviceName, slog.Default())
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	var handler http.Handler
-	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
-	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
-	// traces free of health-check noise.
-	requestDuration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(serviceName))
-	instrumented := requestDuration(mux)
-	handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path == "/healthz" {
-			mux.ServeHTTP(w, req)
-			return
-		}
-		instrumented.ServeHTTP(w, req)
-	})
-	handler = otelchi.Middleware(serviceName, otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" }))(handler)
-	return &http.Server{Addr: adminAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	return &http.Server{Addr: adminAddr, Handler: r, ReadHeaderTimeout: 5 * time.Second}
 }
 
 // newLogger builds the process-wide structured logger, wrapped so any
