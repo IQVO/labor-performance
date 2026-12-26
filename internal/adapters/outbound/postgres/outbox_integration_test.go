@@ -454,7 +454,7 @@ func insertOutboxRow(t *testing.T, pool *pgxpool.Pool, topic, eventType, key str
 // pins ADR 0032 (gap fix D12): a row that fails WithMaxAttempts times is no
 // longer claimed, so the good row queued behind it publishes; the poison
 // row stays in outbox_events with attempts and last_error, and the relay
-// reports it once at ERROR with id, topic, type and key.
+// reports it once at ERROR with id, topic and type.
 func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *testing.T) {
 	pool := outboxDB(t)
 	ctx := context.Background()
@@ -500,13 +500,16 @@ func TestOutboxRelay_MaxAttempts_PoisonRowIsExcludedAndTheNextRowPublishes(t *te
 }
 
 // assertCapLog checks the single ERROR line the relay writes when a row
-// reaches the attempt cap names the row's id, topic, type and key.
+// reaches the attempt cap names the row's id, topic and type, never the key.
 func assertCapLog(t *testing.T, logs string, poisonID int64) {
 	t.Helper()
-	for _, want := range []string{`"outbox_id":` + strconv.FormatInt(poisonID, 10), `"topic":"warehouse.poison"`, `"event_type":"com.example.Poison"`, `"key":"assoc-poison"`, `"level":"ERROR"`} {
+	for _, want := range []string{`"outbox_id":` + strconv.FormatInt(poisonID, 10), `"topic":"warehouse.poison"`, `"event_type":"com.example.Poison"`, `"level":"ERROR"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("cap log misses %s: %s", want, logs)
 		}
+	}
+	if strings.Contains(logs, "assoc-poison") {
+		t.Fatalf("cap log carries the message key (an associate id): %s", logs)
 	}
 }
 

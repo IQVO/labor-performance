@@ -25,9 +25,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/riandyrn/otelchi"
-	otelchimetric "github.com/riandyrn/otelchi/metric"
 
+	"github.com/claudioed/labor-performance/internal/adapters/httpobs"
 	inboundmcp "github.com/claudioed/labor-performance/internal/adapters/inbound/mcp"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/bootretry"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/postgres"
@@ -139,26 +138,7 @@ func run() error {
 // endpoint stays mounted at "/" exactly as before.
 func newRouter(mcpHandler http.Handler, serviceName string) http.Handler {
 	r := chi.NewRouter()
-	// Probe endpoints (/healthz) fire every few seconds per pod; excluding them
-	// from otelchi spans and the otelchimetric RED histogram keeps dashboards and
-	// traces free of health-check noise.
-	r.Use(otelchi.Middleware(
-		serviceName,
-		otelchi.WithChiRoutes(r),
-		otelchi.WithRequestMethodInSpanName(true),
-		otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" }),
-	))
-	requestDuration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(serviceName))
-	r.Use(func(next http.Handler) http.Handler {
-		instrumented := requestDuration(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/healthz" {
-				next.ServeHTTP(w, req)
-				return
-			}
-			instrumented.ServeHTTP(w, req)
-		})
-	})
+	httpobs.UseObservability(r, r, serviceName, slog.Default())
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

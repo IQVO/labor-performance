@@ -17,6 +17,8 @@ import (
 
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
+
+	"github.com/claudioed/labor-performance/internal/adapters/safeerr"
 )
 
 const (
@@ -139,13 +141,13 @@ func ContentTypeHeader() kafkago.Header {
 func Decode(value []byte) (ce.Event, error) {
 	var e ce.Event
 	if err := unmarshalEnvelope(value, &e); err != nil {
-		return ce.Event{}, fmt.Errorf("%w: %w", ErrNotCloudEvent, err)
+		return ce.Event{}, safeerr.Envelope(ErrNotCloudEvent, err)
 	}
 	if e.SpecVersion() != SpecVersion {
-		return ce.Event{}, fmt.Errorf("%w: specversion %q", ErrNotCloudEvent, e.SpecVersion())
+		return ce.Event{}, fmt.Errorf("%w: unsupported specversion", ErrNotCloudEvent)
 	}
 	if err := e.Validate(); err != nil {
-		return ce.Event{}, fmt.Errorf("%w: %w", ErrNotCloudEvent, err)
+		return ce.Event{}, safeerr.Envelope(ErrNotCloudEvent, err)
 	}
 	return e, nil
 }

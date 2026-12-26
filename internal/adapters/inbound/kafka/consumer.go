@@ -44,6 +44,7 @@ import (
 
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/otelkafka"
+	"github.com/claudioed/labor-performance/internal/adapters/safeerr"
 	"github.com/claudioed/labor-performance/internal/application/usecases"
 	"github.com/claudioed/labor-performance/internal/domain/shared"
 )
@@ -265,7 +266,7 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafkago.Message) error
 		recordSpanError(span, err)
 		c.log(msgCtx, "invalid cloudevent, sending to dead-letter topic",
 			"topic", topic, "partition", msg.Partition, "offset", msg.Offset, "dlq_topic", topic+dlqTopicSuffix, "error", err)
-		if dlqErr := c.dlqPublish(ctx, msg, err); dlqErr != nil {
+		if dlqErr := c.dlqPublish(msgCtx, msg, err); dlqErr != nil {
 			return fmt.Errorf("kafka: publish to dead-letter topic: %w", dlqErr)
 		}
 		return c.commit(ctx, msg)
@@ -275,7 +276,6 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafkago.Message) error
 		attribute.String("messaging.message.id", evt.ID()),
 		attribute.String("cloudevents.event_type", evt.Type()),
 		attribute.String("cloudevents.event_source", evt.Source()),
-		attribute.String("cloudevents.event_subject", evt.Subject()),
 	)
 
 	handleErr := c.handleWithRetry(msgCtx, evt)
@@ -292,8 +292,8 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafkago.Message) error
 	recordSpanError(span, handleErr)
 	c.log(msgCtx, "exhausted retries, sending to dead-letter topic",
 		"topic", topic, "dlq_topic", topic+dlqTopicSuffix,
-		"id", evt.ID(), "type", evt.Type(), "attempts", maxHandlerAttempts, "error", handleErr)
-	if dlqErr := c.dlqPublish(ctx, msg, handleErr); dlqErr != nil {
+		"id", evt.ID(), "type", evt.Type(), "attempts", maxHandlerAttempts, "error", safeerr.Describe(handleErr))
+	if dlqErr := c.dlqPublish(msgCtx, msg, handleErr); dlqErr != nil {
 		return fmt.Errorf("kafka: publish to dead-letter topic: %w", dlqErr)
 	}
 	return c.commit(ctx, msg)
@@ -327,14 +327,24 @@ func (c *Consumer) dlqPublish(ctx context.Context, msg kafkago.Message, cause er
 	headers := append([]kafkago.Header{}, msg.Headers...)
 	headers = append(headers,
 		kafkago.Header{Key: "x-dlq-source-topic", Value: []byte(c.activeReader().Config().Topic)},
-		kafkago.Header{Key: "x-dlq-error", Value: []byte(cause.Error())},
+		kafkago.Header{Key: "x-dlq-error", Value: []byte(safeerr.Describe(cause))},
 		kafkago.Header{Key: "x-dlq-failed-at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
-	return writeDLQ(ctx, c.dlqWriter, kafkago.Message{
+	// The dead-letter write is a published message too: its own producer span
+	// under the failed consume span, whose context replaces the original one.
+	ctx, span := otelkafka.StartPublishSpan(ctx, c.activeReader().Config().Topic+dlqTopicSuffix)
+	defer span.End()
+	otelkafka.Inject(ctx, &headers)
+
+	if err := writeDLQ(ctx, c.dlqWriter, kafkago.Message{
 		Key:     msg.Key,
 		Value:   msg.Value,
 		Headers: headers,
-	})
+	}); err != nil {
+		recordSpanError(span, err)
+		return err
+	}
+	return nil
 }
 
 // commit acknowledges msg so it is never redelivered. Only a commit
@@ -355,7 +365,8 @@ func (c *Consumer) handleFulfillmentEvent(ctx context.Context, evt ce.Event) err
 
 	var data taskCompletedData
 	if err := evt.DataAs(&data); err != nil {
-		return err
+		// Never wrap err: it embeds the whole payload, associate id included.
+		return safeerr.Data[taskCompletedData](evt.Data())
 	}
 
 	// TaskType now arrives on the wire as of fulfillment-execution's
@@ -382,8 +393,9 @@ func (c *Consumer) handleFulfillmentEvent(ctx context.Context, evt ce.Event) err
 
 // recordSpanError marks span as failed without changing any control flow.
 func recordSpanError(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	text := safeerr.Describe(err)
+	span.RecordError(errors.New(text))
+	span.SetStatus(codes.Error, text)
 }
 
 // log emits a structured record through the configured logger, carrying
