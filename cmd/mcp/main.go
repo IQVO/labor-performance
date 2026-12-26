@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/claudioed/labor-performance/internal/adapters/httpobs"
@@ -38,7 +40,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("mcp server exited with error", "error", err)
+		slog.Error("mcp server exited with error", "error", errdesc.Safe(err))
 		os.Exit(1)
 	}
 }
@@ -73,7 +75,7 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
-			logger.Warn("telemetry shutdown reported an error", "error", err)
+			logger.Warn("telemetry shutdown reported an error", "error", errdesc.Safe(err))
 		}
 	}()
 
@@ -112,7 +114,7 @@ func run() error {
 	go func() {
 		logger.Info("mcp server listening (Streamable HTTP)", "addr", httpAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("mcp server failed", "error", err)
+			logger.Error("mcp server failed", "error", errdesc.Safe(err))
 		}
 	}()
 
