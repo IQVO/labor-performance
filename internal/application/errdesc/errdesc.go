@@ -62,7 +62,8 @@ func Safe(err error) string {
 	if errors.As(err, &urlErr) {
 		msg = strings.ReplaceAll(msg, strconv.Quote(urlErr.URL), strconv.Quote(bareURL(urlErr.URL)))
 	}
-	return unquote(msg)
+	// One line: error text must not be able to forge a log line (CWE-117).
+	return strings.ReplaceAll(strings.ReplaceAll(unquote(msg), "\r", " "), "\n", " ")
 }
 
 // redacted is an error that knows its own text without the values.
