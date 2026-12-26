@@ -28,6 +28,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	inbounda2a "github.com/claudioed/labor-performance/internal/adapters/inbound/a2a"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/bootretry"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/postgres"
@@ -39,7 +41,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("a2a server exited with error", "error", err)
+		slog.Error("a2a server exited with error", "error", errdesc.Safe(err))
 		os.Exit(1)
 	}
 }
@@ -75,7 +77,7 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
-			logger.Warn("telemetry shutdown reported an error", "error", err)
+			logger.Warn("telemetry shutdown reported an error", "error", errdesc.Safe(err))
 		}
 	}()
 
@@ -113,7 +115,7 @@ func run() error {
 	go func() {
 		logger.Info("a2a server listening (JSON-RPC)", "addr", httpAddr, "agentUrl", cfg.agentURL)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("a2a server failed", "error", err)
+			logger.Error("a2a server failed", "error", errdesc.Safe(err))
 		}
 	}()
 

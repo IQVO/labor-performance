@@ -13,6 +13,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	outboundkafka "github.com/claudioed/labor-performance/internal/adapters/outbound/kafka"
+	"github.com/claudioed/labor-performance/internal/adapters/safeerr"
 )
 
 // Sink is where OutboxRelay forwards drained messages — in production the
@@ -94,7 +95,7 @@ func (r *OutboxRelay) Run(ctx context.Context) error {
 	for {
 		n, err := r.RelayOnce(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			r.logger.ErrorContext(ctx, "outbox relay pass failed", "error", sanitizeErr(err))
+			r.logger.ErrorContext(ctx, "outbox relay pass failed", "error", safeerr.Describe(err))
 		}
 		if n == r.batchSize && err == nil {
 			continue
@@ -242,7 +243,8 @@ func (r *OutboxRelay) logCapReached(ctx context.Context, p pendingOutboxRow, att
 	}
 	r.logger.ErrorContext(ctx, "outbox relay: row reached the attempt cap and is excluded from future claims; re-arm it with attempts = 0 after fixing the cause",
 		"outbox_id", p.id, "topic", p.msg.Topic, "event_type", sanitizeLog(p.msg.EventType),
-		"key", sanitizeLog(string(p.msg.Key)), "attempts", attempts, "max_attempts", r.maxAttempts, "error", sanitizeErr(sendErr))
+		// Never the key: on the integration topic it is an associate id.
+		"attempts", attempts, "max_attempts", r.maxAttempts, "error", safeerr.Describe(sendErr))
 }
 
 // markPublished marks one successfully sent row published.

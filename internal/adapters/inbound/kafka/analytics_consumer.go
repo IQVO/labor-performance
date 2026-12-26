@@ -14,6 +14,7 @@ import (
 
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/otelkafka"
+	"github.com/claudioed/labor-performance/internal/adapters/safeerr"
 	"github.com/claudioed/labor-performance/internal/analytics/report"
 )
 
@@ -233,15 +234,15 @@ func (c *AnalyticsConsumer) handleWithRetry(ctx context.Context, msg kafkago.Mes
 		maxDelay = defaultRetryMax
 	}
 	for attempt := 1; ; attempt++ {
-		err := c.Handle(ctx, msg)
+		spanCtx, err := c.handle(ctx, msg)
 		if err == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		c.logger().ErrorContext(ctx, "analytics message handling failed; retrying",
-			"topic", msg.Topic, "offset", msg.Offset, "attempt", attempt, "retry_in", delay, "error", sanitizeErr(err))
+		c.logger().ErrorContext(spanCtx, "analytics message handling failed; retrying",
+			"topic", msg.Topic, "offset", msg.Offset, "attempt", attempt, "retry_in", delay, "error", safeerr.Describe(err))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -259,14 +260,21 @@ func (c *AnalyticsConsumer) handleWithRetry(ctx context.Context, msg kafkago.Mes
 // from the message headers. It is exported separately from Run so trace
 // propagation can be tested without a live broker.
 func (c *AnalyticsConsumer) Handle(ctx context.Context, msg kafkago.Message) error {
+	_, err := c.handle(ctx, msg)
+	return err
+}
+
+// handle is Handle returning the span's context too, so the retry log line
+// about a failed message carries its trace_id.
+func (c *AnalyticsConsumer) handle(ctx context.Context, msg kafkago.Message) (context.Context, error) {
 	ctx, span := otelkafka.StartConsumeSpan(otelkafka.Extract(ctx, &msg), cloudevents.TopicLaborPerformanceAnalytics)
 	defer span.End()
 
 	if err := c.HandleMessage(ctx, msg.Value); err != nil {
 		recordSpanError(span, err)
-		return err
+		return ctx, err
 	}
-	return nil
+	return ctx, nil
 }
 
 // HandleMessage decodes raw as a CloudEvents 1.0 event (ADR 0021) and
@@ -295,6 +303,7 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 	if err != nil {
 		c.logger().WarnContext(ctx, "skipping invalid cloudevent on analytics topic",
 			"topic", cloudevents.TopicLaborPerformanceAnalytics, "error", sanitizeErr(err))
+		recordSpanError(trace.SpanFromContext(ctx), err)
 		return nil
 	}
 
@@ -304,7 +313,6 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 		attribute.String("messaging.message.id", evt.ID()),
 		attribute.String("cloudevents.event_type", evt.Type()),
 		attribute.String("cloudevents.event_source", evt.Source()),
-		attribute.String("cloudevents.event_subject", evt.Subject()),
 	)
 
 	if !isProjecting(evt.Type()) {
@@ -313,6 +321,9 @@ func (c *AnalyticsConsumer) HandleMessage(ctx context.Context, raw []byte) error
 
 	var data analyticsData
 	if err := evt.DataAs(&data); err != nil {
+		// Never log or record DataAs's error: it embeds the whole payload.
+		err = safeerr.Data[analyticsData](evt.Data())
+		recordSpanError(trace.SpanFromContext(ctx), err)
 		c.logger().WarnContext(ctx, "skipping analytics event with undecodable data",
 			"topic", cloudevents.TopicLaborPerformanceAnalytics, "id", sanitizeLog(evt.ID()), "type", sanitizeLog(evt.Type()), "error", sanitizeErr(err))
 		return nil

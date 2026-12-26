@@ -51,10 +51,11 @@ for the lag gauge. After Collector translation the MCP counters are
 
 | Instrument | Type | Unit | Attributes | Emitted by |
 | --- | --- | --- | --- | --- |
-| `http.server.request.duration` | Float64Histogram | `s` | `http.method`, `http.scheme`, `http.route` (when a chi route matched). The scope also carries `service.name`. **There is no status-code attribute** in otelchi v0.12.3. | All four binaries: `cmd/labor` and `cmd/labor-reports` through their chi routers, `cmd/mcp` through its chi wrapper, `cmd/labor-projector` around its admin `ServeMux` (no `http.route` there). |
+| `http.server.request.duration`, `http.server.active_requests` | Float64Histogram, UpDownCounter | `s`, `{request}` | `http.method`, `http.scheme`, `http.route` (when a chi route matched). The scope also carries `service.name`. **There is no status-code attribute** in otelchi v0.12.3. | Every HTTP listener, through `internal/adapters/httpobs` ([ADR 0042](../adr/0042-fleet-observability-standard-v2.md)); `/healthz` and `/readyz` are excluded. |
+| `pgxpool.*` pool statistics | observables | per otelpgx | pool name | Every binary that opens a pool (`otelpgx.RecordStats`). |
 | `go.memory.used`, `go.memory.limit`, `go.memory.allocated`, `go.memory.allocations`, `go.memory.gc.goal`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc` | runtime observables | per OTel Go semconv | none | All four binaries (`runtime.Start`). |
 
-kafka-go, pgx and the MCP SDK emit no metrics here. Consumer lag is
+kafka-go and the MCP SDK emit no metrics here. Consumer lag is
 not instrumented in-process. Read it from the broker for the groups
 `labor-performance` and `labor-performance-analytics`.
 
@@ -62,18 +63,20 @@ not instrumented in-process. Read it from the broker for the groups
 
 | Span name | Kind | Where | Key attributes |
 | --- | --- | --- | --- |
-| Route pattern, for example `/standards/{taskType}` or `/reports/performance` | server | otelchi middleware on the `cmd/labor` and `cmd/labor-reports` routers | standard otelchi HTTP attributes |
-| `GET /healthz` or `POST /` (method plus route) | server | `cmd/mcp` (`otelchi.WithRequestMethodInSpanName`) | standard otelchi HTTP attributes |
-| `mcp.tool <tool name>`, for example `mcp.tool get_associate_scorecard` | internal | `internal/adapters/inbound/mcp/tools.go` | `mcp.tool.name`, `mcp.tool.outcome` = `ok` \| `error`, status `Error` on failure. Only handled calls get this span: a call the SDK denies (unknown tool, schema-invalid arguments) is visible in `labor_performance.mcp.tool.denials` and the HTTP server span only. |
-| `kafka.consume warehouse.fulfillment.events` | consumer | `internal/adapters/inbound/kafka/consumer.go` | `messaging.system=kafka`, `messaging.operation.name=consume`, `messaging.destination.name`, `messaging.kafka.offset`, `messaging.destination.partition.id`, `messaging.message.id`, `cloudevents.event_type`, `cloudevents.event_source`, `cloudevents.event_subject` |
-| `kafka.consume warehouse.labor-performance.analytics` | consumer | `internal/adapters/inbound/kafka/analytics_consumer.go` (projector) | messaging attributes plus the four CloudEvents attributes above |
-| `kafka.publish warehouse.labor-performance.analytics` / `kafka.publish warehouse.labor-performance.events` | producer | direct-publish path (`EVENT_PUBLISHER=kafka` without a database) and the outbox `RelaySink` (named after the first message's topic) | `messaging.system=kafka`, `messaging.operation.name=publish`, `messaging.destination.name` |
+| Method plus route pattern, for example `GET /standards/{taskType}` | server | `internal/adapters/httpobs`, every HTTP listener (no spans for `/healthz`, `/readyz`) | standard otelchi HTTP attributes; `http.target` / `url.path` hold the route pattern or `unmatched`, never the path |
+| `mcp.tool <tool name>` (`unknown` for unregistered tools) | internal | `internal/adapters/inbound/mcp` | `mcp.tool.name`, `mcp.tool.outcome` = `ok` \| `error` \| `denied`; fixed error status text |
+| `a2a.skill <skill id>` (`unknown` for unadvertised ids) | internal | `internal/adapters/inbound/a2a` | `a2a.skill`, `a2a.problem.status`; the status text is the problem title |
+| SQL statement spans | client | `otelpgx` on every pool | statement text, never argument values |
+| `kafka.consume warehouse.fulfillment.events` | consumer | `internal/adapters/inbound/kafka/consumer.go` | `messaging.system=kafka`, `messaging.operation.name=consume`, `messaging.destination.name`, `messaging.kafka.offset`, `messaging.destination.partition.id`, `messaging.message.id`, `cloudevents.event_type`, `cloudevents.event_source` (never the subject, which can be an associate id) |
+| `kafka.consume warehouse.labor-performance.analytics` | consumer | `internal/adapters/inbound/kafka/analytics_consumer.go` (projector) | messaging attributes plus the CloudEvents attributes above |
+| `kafka.publish <topic>`, including `warehouse.fulfillment.events.dlq` | producer | the outbox `RelaySink` and the dead-letter write, one span per message | `messaging.system=kafka`, `messaging.operation.name=publish`, `messaging.destination.name` |
 
 Trace context crosses Kafka in the message headers. In outbox mode the
 `traceparent` is captured when the event is **encoded**, inside the
-request or consume span, and stored in `outbox_events.headers`. The
-projector's consume span is therefore a child of the original request,
-not of the relay pass. A consume span is a child of the producer span
+request or consume span, and stored in `outbox_events.headers`. The relay
+starts the publish span under that stored context and sends the publish
+span's context, so the projector's consume span stays in the original
+request's trace. A consume span is a child of the producer span
 found in the message headers, so a `TaskCompleted` from
 `fulfillment-execution` keeps its upstream trace.
 
@@ -94,10 +97,14 @@ in `telemetry.TraceHandler`. Each line has `time`, `level` and `msg`.
 `trace_id` and `span_id` are added whenever the log call uses a context
 that carries a span (`*Context` variants). `LOG_LEVEL` sets the threshold.
 
-Request log line (`internal/adapters/inbound/http/logging.go`, `cmd/labor`
-and `cmd/labor-reports`): `msg="http request"` with `method`, `route`
-(the route pattern, or the CR/LF-stripped raw path for a 404), `status`,
-`bytes`, `duration_ms` and `request_id` (chi `RequestID`).
+Request log line (`internal/adapters/httpobs/logging.go`, every HTTP
+listener, probes excluded): `msg="http request"` with `method`, `route`
+(the route pattern, or `unmatched`), `status`, `bytes`, `duration_ms` and
+`request_id` (chi `RequestID`).
+
+No associate id is written to a log, a span or the `x-dlq-error` header:
+decode errors name the field, type or offset, and Postgres errors keep only
+the SQLSTATE and constraint ([ADR 0042](../adr/0042-fleet-observability-standard-v2.md)).
 
 Operationally useful messages:
 
@@ -108,9 +115,9 @@ Operationally useful messages:
 | `retrying` / `succeeded after retry` | WARN / INFO | all | `op`, `attempt`, `in`, `err` | Boot-time dial retry for migrations or DB ping. |
 | `invalid cloudevent, sending to dead-letter topic` | WARN | labor | `topic`, `partition`, `offset`, `dlq_topic`, `error` | Poison message dead-lettered. |
 | `exhausted retries, sending to dead-letter topic` | WARN | labor | `topic`, `dlq_topic`, `id`, `type`, `attempts`, `error` | `RecordTaskPerformance` failed 3 times. |
-| `skipping idle gap: out-of-order Kafka delivery` | WARN | labor | `associate_id`, `task_id`, `error` | Expected occasionally. No idle period is recorded for that task. |
+| `skipping idle gap: out-of-order Kafka delivery` | WARN | labor | `task_id`, `error` | Expected occasionally. No idle period is recorded for that task. |
 | `outbox relay pass failed` | ERROR | labor | `error` | A send or DB error. The relay retries after `OUTBOX_RELAY_INTERVAL`. |
-| `outbox relay: row reached the attempt cap and is excluded from future claims; ...` | ERROR | labor | `outbox_id`, `topic`, `event_type`, `key`, `attempts`, `max_attempts`, `error` | Logged once, when a row's failed sends reach `OUTBOX_MAX_ATTEMPTS` ([ADR 0032](../adr/0032-outbox-relay-attempt-cap.md)). The row is no longer claimed until re-armed. |
+| `outbox relay: row reached the attempt cap and is excluded from future claims; ...` | ERROR | labor | `outbox_id`, `topic`, `event_type`, `attempts`, `max_attempts`, `error` | Logged once, when a row's failed sends reach `OUTBOX_MAX_ATTEMPTS` ([ADR 0032](../adr/0032-outbox-relay-attempt-cap.md)). The row is no longer claimed until re-armed. |
 | `housekeeping sweep` / `housekeeping sweep failed` | INFO / ERROR | labor | `idempotency_keys_deleted`, `outbox_events_deleted`, `error` | Sweeper result. |
 | `outbox lag gauge unavailable` | WARN | labor | `error` | The gauge could not be registered at boot. |
 | `analytics message handling failed; retrying` | ERROR | projector | `topic`, `offset`, `attempt`, `retry_in`, `error` | Projection hit a transient DB error. The same message is retried. |
