@@ -34,6 +34,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	"github.com/cenkalti/backoff/v4"
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	kafkago "github.com/segmentio/kafka-go"
@@ -265,7 +267,7 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafkago.Message) error
 		// retried — dead-lettered once and committed past (ADR 0021).
 		recordSpanError(span, err)
 		c.log(msgCtx, "invalid cloudevent, sending to dead-letter topic",
-			"topic", topic, "partition", msg.Partition, "offset", msg.Offset, "dlq_topic", topic+dlqTopicSuffix, "error", err)
+			"topic", topic, "partition", msg.Partition, "offset", msg.Offset, "dlq_topic", topic+dlqTopicSuffix, "error", errdesc.Safe(err))
 		if dlqErr := c.dlqPublish(msgCtx, msg, err); dlqErr != nil {
 			return fmt.Errorf("kafka: publish to dead-letter topic: %w", dlqErr)
 		}

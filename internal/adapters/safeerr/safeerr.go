@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	ce "github.com/cloudevents/sdk-go/v2/event"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -26,7 +28,7 @@ func Describe(err error) string {
 	if errors.As(err, &pg) {
 		return strings.TrimSpace("postgres error SQLSTATE " + pg.Code + " " + pg.ConstraintName)
 	}
-	return strings.NewReplacer("\r", "", "\n", "").Replace(err.Error())
+	return strings.NewReplacer("\r", "", "\n", "").Replace(errdesc.Safe(err))
 }
 
 // Data replaces the error of evt.DataAs, which embeds the whole payload, by
