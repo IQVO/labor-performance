@@ -1,4 +1,6 @@
-package http
+// Package httpobs is the standard HTTP observability chain shared by every
+// HTTP composition root (REST, reports, projector admin, MCP, A2A).
+package httpobs
 
 import (
 	"log/slog"
@@ -10,8 +12,8 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// sanitizeForLog strips CR/LF from an attacker-controlled value (here,
-// the raw request path, reached via chiRoutePattern's 404 fallback)
+// sanitizeForLog strips CR/LF from an attacker-controlled value (the
+// request method or a client-supplied request id)
 // before it is written to a log line. Without this, a crafted path
 // segment containing an encoded newline could forge a fake log entry
 // that appears to be a separate, legitimate line (CWE-117 log injection)
@@ -49,15 +51,17 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// chiRoutePattern returns the matched route pattern, falling back to the
-// sanitized raw path for requests that matched no route (404s) -- an
-// unmatched request never went through a route's own value objects, so
-// the raw path is still attacker-controlled input at this point.
+// unmatchedRoute stands for a request that matched no route. Its raw path is
+// never logged or put on a span: a mistyped /associates/{id}/... URL still
+// carries an associate id.
+const unmatchedRoute = "unmatched"
+
+// chiRoutePattern returns the matched route pattern, or unmatchedRoute.
 func chiRoutePattern(r *http.Request) string {
 	if rctx := chi.RouteContext(r.Context()); rctx != nil {
 		if pattern := rctx.RoutePattern(); pattern != "" {
 			return pattern
 		}
 	}
-	return sanitizeForLog(r.URL.Path)
+	return unmatchedRoute
 }

@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/otelkafka"
 )
@@ -43,30 +45,36 @@ func NewRelaySink(brokers []string) *RelaySink {
 }
 
 // Send writes msgs to their respective topics in one WriteMessages call,
-// preserving the order given. The stored headers (the originating
-// request's trace context, captured at Encode time) travel unchanged;
-// the relay's own publish span is additionally recorded so a broker
-// failure is visible on the trace of the pass that hit it.
+// preserving the order given. Each message gets its own publish span, a child
+// of the originating request's trace context stored with the outbox row, and
+// carries that span's context on the wire.
 func (s *RelaySink) Send(ctx context.Context, msgs ...Encoded) error {
 	if len(msgs) == 0 {
 		return nil
 	}
 	out := make([]kafkago.Message, 0, len(msgs))
+	spans := make([]trace.Span, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, kafkago.Message{
-			Topic:   m.Topic,
-			Key:     m.Key,
-			Value:   m.Value,
-			Headers: append([]kafkago.Header{}, m.Headers...),
-		})
+		headers := append([]kafkago.Header{}, m.Headers...)
+		parent := otel.GetTextMapPropagator().Extract(ctx, otelkafka.NewHeaderCarrier(&headers))
+		spanCtx, span := otelkafka.StartPublishSpan(parent, m.Topic)
+		// A row stored without a trace context relays without trace headers.
+		if otelkafka.NewHeaderCarrier(&headers).Get("traceparent") != "" {
+			otelkafka.Inject(spanCtx, &headers)
+		}
+		spans = append(spans, span)
+		out = append(out, kafkago.Message{Topic: m.Topic, Key: m.Key, Value: m.Value, Headers: headers})
 	}
 
-	ctx, span := otelkafka.StartPublishSpan(ctx, msgs[0].Topic)
-	defer span.End()
-
-	if err := s.Writer.WriteMessages(ctx, out...); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+	err := s.Writer.WriteMessages(ctx, out...)
+	for _, span := range spans {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}
+	if err != nil {
 		return fmt.Errorf("kafka: relay %d outbox message(s) starting with %s: %w", len(msgs), msgs[0].EventType, err)
 	}
 	return nil

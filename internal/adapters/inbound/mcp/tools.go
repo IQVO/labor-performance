@@ -190,7 +190,8 @@ func addTool[In, Out any](
 
 		out, err := handle(ctx, in)
 		if err != nil {
-			span.SetStatus(codes.Error, err.Error())
+			// Tool errors can quote arguments (an associate id): fixed text only.
+			span.SetStatus(codes.Error, "tool call failed")
 			span.SetAttributes(attribute.String("mcp.tool.outcome", "error"))
 			return nil, zero, err
 		}

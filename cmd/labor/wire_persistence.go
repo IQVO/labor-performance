@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -108,10 +110,10 @@ func buildEventPublisher(p *persistence, brokers []string, logger *slog.Logger) 
 	integration := outboundkafka.NewIntegrationPublisher(brokers, uuid.NewString)
 	closePublishers := func() {
 		if err := analytics.Close(); err != nil {
-			logger.Error("error closing analytics kafka publisher", "error", err)
+			logger.Error("error closing analytics kafka publisher", "error", errdesc.Safe(err))
 		}
 		if err := integration.Close(); err != nil {
-			logger.Error("error closing integration kafka publisher", "error", err)
+			logger.Error("error closing integration kafka publisher", "error", errdesc.Safe(err))
 		}
 	}
 
@@ -128,7 +130,7 @@ func buildEventPublisher(p *persistence, brokers []string, logger *slog.Logger) 
 		"outbox_max_attempts", maxAttempts)
 	return postgres.NewOutboxPublisher(p.pool, analytics, integration), relay, func() {
 		if err := sink.Close(); err != nil {
-			logger.Error("error closing outbox relay sink", "error", err)
+			logger.Error("error closing outbox relay sink", "error", errdesc.Safe(err))
 		}
 		closePublishers()
 	}

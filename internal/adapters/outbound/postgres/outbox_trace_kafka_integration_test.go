@@ -4,7 +4,7 @@
 // row crosses the outbox to Kafka. This repo already stores it (the
 // encoders inject the active span into the message headers, which the
 // outbox persists in outbox_events.headers, ADR 0010) and the relay
-// already forwards those headers; these two tests prove the whole path end
+// continues that context in its publish span; these two tests prove the whole path end
 // to end against a real Postgres and a real Kafka broker (testcontainers),
 // never KAFKA_BROKERS or a fixed broker address.
 package postgres_test
@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/labor-performance/internal/adapters/kafka/cloudevents"
@@ -36,10 +37,11 @@ import (
 // installW3CTracing installs a real SDK tracer provider and the W3C
 // trace-context propagator globally (what telemetry.Setup does in
 // production), restoring the previous globals when the test ends.
-func installW3CTracing(t *testing.T) trace.Tracer {
+func installW3CTracing(t *testing.T) (trace.Tracer, *tracetest.SpanRecorder) {
 	t.Helper()
 	prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-	tp := sdktrace.NewTracerProvider()
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
@@ -47,7 +49,7 @@ func installW3CTracing(t *testing.T) trace.Tracer {
 		otel.SetTracerProvider(prevTP)
 		otel.SetTextMapPropagator(prevProp)
 	})
-	return tp.Tracer("outbox-trace-itest")
+	return tp.Tracer("outbox-trace-itest"), rec
 }
 
 // startKafka boots a disposable broker and pre-creates topics (waiting for
@@ -117,11 +119,11 @@ func headerValue(headers []kafkago.Header, key string) (string, bool) {
 
 // TestOutboxTrace_TraceparentCrossesTheOutboxToKafka: a use case runs inside
 // a request span; the outbox row stores that span's traceparent in its
-// headers column; the relay (a later pass, no span of its own, a
-// background context) sends it as a Kafka header; and a consumer extracting
-// it with the global propagator lands on the request's trace and span.
+// headers column; the relay (a later pass, a background context) starts a
+// publish span under it and sends that span's context; and a consumer
+// extracting it with the global propagator stays on the request's trace.
 func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
-	tracer := installW3CTracing(t)
+	tracer, spans := installW3CTracing(t)
 	pool := outboxDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -162,9 +164,20 @@ func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
 	}
 
 	msg := readOne(ctx, t, brokers, cloudevents.TopicLaborPerformanceAnalytics)
+	// The wire carries the relay's publish span, itself a child of the request.
+	var publish sdktrace.ReadOnlySpan
+	for _, s := range spans.Ended() {
+		if s.SpanKind() == trace.SpanKindProducer {
+			publish = s
+		}
+	}
+	if publish == nil || publish.Parent().SpanID() != want.SpanID() || publish.SpanContext().TraceID() != want.TraceID() {
+		t.Fatalf("publish span = %v, want a child of the request span %s", publish, want.SpanID())
+	}
+	sc := publish.SpanContext()
 	got, ok := headerValue(msg.Headers, "traceparent")
-	if !ok || got != wantTraceparent {
-		t.Fatalf("Kafka traceparent = %q (present=%v), want %q", got, ok, wantTraceparent)
+	if published := fmt.Sprintf("00-%s-%s-01", sc.TraceID(), sc.SpanID()); !ok || got != published {
+		t.Fatalf("Kafka traceparent = %q (present=%v), want %q", got, ok, published)
 	}
 	if ct, _ := headerValue(msg.Headers, "content-type"); ct == "" {
 		t.Fatalf("content-type header lost on the outbox path: %+v", msg.Headers)
@@ -172,9 +185,9 @@ func TestOutboxTrace_TraceparentCrossesTheOutboxToKafka(t *testing.T) {
 
 	consumerCtx := otel.GetTextMapPropagator().Extract(context.Background(), kafkaHeaderCarrier(msg.Headers))
 	parent := trace.SpanContextFromContext(consumerCtx)
-	if parent.TraceID() != want.TraceID() || parent.SpanID() != want.SpanID() || !parent.IsRemote() {
-		t.Fatalf("consumer would parent on %s/%s (remote=%v), want the request span %s/%s",
-			parent.TraceID(), parent.SpanID(), parent.IsRemote(), want.TraceID(), want.SpanID())
+	if parent.TraceID() != want.TraceID() || parent.SpanID() != sc.SpanID() || !parent.IsRemote() {
+		t.Fatalf("consumer would parent on %s/%s (remote=%v), want the publish span %s/%s",
+			parent.TraceID(), parent.SpanID(), parent.IsRemote(), sc.TraceID(), sc.SpanID())
 	}
 }
 

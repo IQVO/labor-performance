@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	inboundhttp "github.com/claudioed/labor-performance/internal/adapters/inbound/http"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/analyticsstore"
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/bootretry"
@@ -41,7 +43,7 @@ var version = ""
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("labor-reports exited with error", "error", err)
+		slog.Error("labor-reports exited with error", "error", errdesc.Safe(err))
 		os.Exit(1)
 	}
 }
@@ -62,7 +64,7 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
-			logger.Warn("telemetry shutdown did not flush cleanly", "error", err)
+			logger.Warn("telemetry shutdown did not flush cleanly", "error", errdesc.Safe(err))
 		}
 	}()
 

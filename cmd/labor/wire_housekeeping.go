@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/claudioed/labor-performance/internal/application/errdesc"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/labor-performance/internal/adapters/outbound/postgres"
@@ -24,7 +26,7 @@ import (
 //     outbox row.
 func startHousekeeping(pool *pgxpool.Pool, logger *slog.Logger) func() {
 	if reg, err := postgres.RegisterOutboxLagGauge(pool); err != nil {
-		logger.Warn("outbox lag gauge unavailable", "error", err)
+		logger.Warn("outbox lag gauge unavailable", "error", errdesc.Safe(err))
 	} else {
 		// Unregister now rather than in the returned stop func: the gauge
 		// must stop sampling before the pool closes, and the sweeper's
@@ -38,7 +40,7 @@ func startHousekeeping(pool *pgxpool.Pool, logger *slog.Logger) func() {
 	go func() {
 		defer close(done)
 		if err := sweeper.Run(ctx); err != nil {
-			logger.Error("housekeeping sweeper exited", "error", err)
+			logger.Error("housekeeping sweeper exited", "error", errdesc.Safe(err))
 		}
 	}()
 	return func() {

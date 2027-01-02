@@ -6,8 +6,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The MCP Governance Charter (§9, docs/docs/mcp/governance-charter.md)
@@ -111,9 +113,22 @@ func (m *toolMetrics) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		probe := &handlerProbe{}
 		res, err := next(context.WithValue(ctx, handlerProbeKey{}, probe), method, req)
-		m.record(ctx, m.toolLabel(req), probe.ran, res, err)
+		tool := m.toolLabel(req)
+		m.record(ctx, tool, probe.ran, res, err)
+		if !probe.ran {
+			recordDeniedSpan(ctx, tool)
+		}
 		return res, err
 	}
+}
+
+// recordDeniedSpan gives a call the SDK refused before the handler ran (which
+// therefore has no handler span) its one span.
+func recordDeniedSpan(ctx context.Context, tool string) {
+	_, span := otel.Tracer(tracerName).Start(ctx, "mcp.tool "+tool,
+		trace.WithAttributes(toolNameKey.String(tool), attribute.String("mcp.tool.outcome", outcomeDenied)))
+	span.SetStatus(codes.Error, "tool call denied")
+	span.End()
 }
 
 // record adds one invocation and, for a refused call, one denial.

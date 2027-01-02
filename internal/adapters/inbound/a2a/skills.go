@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/claudioed/labor-performance/internal/adapters/safeerr"
 	"github.com/claudioed/labor-performance/internal/application/usecases"
 	"github.com/claudioed/labor-performance/internal/domain/shared"
 )
@@ -62,13 +63,19 @@ func answer(ctx context.Context, deps Deps, ec *a2asrv.ExecutorContext) a2a.Even
 		return reply(ec, envelope{Problem: prob}, prob.summary())
 	}
 
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+req.Skill)
+	// The skill id is client-chosen: only advertised ids reach the span.
+	skill := "unknown"
+	if req.Skill == skillAssociateScorecard || req.Skill == skillTaskTypeStatus {
+		skill = req.Skill
+	}
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "a2a.skill "+skill)
 	defer span.End()
-	span.SetAttributes(attribute.String("a2a.skill", req.Skill))
+	span.SetAttributes(attribute.String("a2a.skill", skill))
 
 	dto, prob := run(ctx, deps, req)
 	if prob != nil {
-		span.SetStatus(codes.Error, prob.Detail)
+		// The Title is fixed text; the Detail can quote the request.
+		span.SetStatus(codes.Error, prob.Title)
 		span.SetAttributes(attribute.Int("a2a.problem.status", prob.Status))
 		return reply(ec, envelope{Skill: req.Skill, Problem: prob}, prob.summary())
 	}
@@ -168,7 +175,7 @@ func (d Deps) associateScorecard(ctx context.Context, rawArgs json.RawMessage) (
 	}
 	sc, err := d.GetAssociateScorecard.Execute(ctx, shared.AssociateId(args.AssociateId))
 	if err != nil {
-		return scorecardDTO{}, problemFromUseCase(err)
+		return scorecardDTO{}, problemFromUseCase(ctx, err)
 	}
 	return toScorecardDTO(sc), nil
 }
@@ -192,20 +199,20 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 	}
 	taskType, err := shared.NewTaskType(args.TaskType)
 	if err != nil {
-		return taskTypeState{}, problemFromUseCase(err)
+		return taskTypeState{}, problemFromUseCase(ctx, err)
 	}
 
 	perf, err := d.GetTaskTypePerformance.Execute(ctx, taskType)
 	if err != nil {
-		return taskTypeState{}, problemFromUseCase(err)
+		return taskTypeState{}, problemFromUseCase(ctx, err)
 	}
 	std, err := d.GetStandard.Execute(ctx, taskType)
 	if err != nil && !errors.Is(err, usecases.ErrStandardNotFound) {
-		return taskTypeState{}, problemFromUseCase(err)
+		return taskTypeState{}, problemFromUseCase(ctx, err)
 	}
 	util, err := d.GetUtilization.ForTaskType(ctx, taskType, window)
 	if err != nil {
-		return taskTypeState{}, problemFromUseCase(err)
+		return taskTypeState{}, problemFromUseCase(ctx, err)
 	}
 	return toTaskTypeState(perf, std, util), nil
 }
@@ -218,7 +225,7 @@ func (d Deps) taskTypeStatus(ctx context.Context, rawArgs json.RawMessage) (task
 // business outcomes and are answered as RFC 7807-shaped problems; anything
 // unrecognised is an internal failure, still answered as a problem, so the
 // calling agent always receives a structured, machine-readable result.
-func problemFromUseCase(err error) *problem {
+func problemFromUseCase(ctx context.Context, err error) *problem {
 	switch {
 	case errors.Is(err, usecases.ErrAssociateNotFound):
 		return &problem{Type: problemTypeBase + "/associate-not-found", Title: "No task performance recorded for this associate", Detail: err.Error(), Status: 404}
@@ -227,7 +234,7 @@ func problemFromUseCase(err error) *problem {
 	case errors.Is(err, shared.ErrUnknownTaskType):
 		return &problem{Type: problemTypeBase + "/unknown-task-type", Title: "Task type must be PICK, PACK, or SLAM", Detail: err.Error(), Status: 400}
 	default:
-		slog.Error("a2a skill failed", "error", logReplacer.Replace(err.Error()))
+		slog.ErrorContext(ctx, "a2a skill failed", "error", safeerr.Describe(err))
 		return &problem{Type: problemTypeBase + "/internal-error", Title: "Unexpected failure executing the skill", Detail: "the skill failed; see server logs (trace id in the response metadata)", Status: 500}
 	}
 }
